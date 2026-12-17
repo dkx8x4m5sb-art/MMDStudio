@@ -368,7 +368,7 @@ enum MMDStyleCatalog {
             MMDClassRuleEntry(materialClass: .metal, rule: MMDMaterialClassRule(
                 specularGain: 1.35, rimGain: 1.2, metalness: 0.35, outlineScale: 1.0)),
             MMDClassRuleEntry(materialClass: .eye, rule: MMDMaterialClassRule(
-                specularGain: 1.4, ambientGain: 1.1, outlineScale: 0.75)),
+                specularGain: 1.4, outlineScale: 0.75, ambientGain: 1.1)),
         ])
 
     // MARK: 原神
@@ -611,7 +611,7 @@ enum MMDStyleCatalog {
             MMDClassRuleEntry(materialClass: .metal, rule: MMDMaterialClassRule(
                 specularGain: 1.60, specularPowerScale: 1.4, rimGain: 1.2, metalness: 0.7)),
             MMDClassRuleEntry(materialClass: .eye, rule: MMDMaterialClassRule(
-                specularGain: 1.20, ambientGain: 1.1, outlineScale: 0.7)),
+                specularGain: 1.20, outlineScale: 0.7, ambientGain: 1.1)),
             MMDClassRuleEntry(materialClass: .emissive, rule: MMDMaterialClassRule(
                 emission: 0.55, ambientGain: 1.2)),
         ])

@@ -246,7 +246,7 @@ struct StyleStudioView: View {
         StudioCard {
             StudioSectionHeader(title: "描边", subtitle: "外壳式屏幕空间描边，支持随贴图染色")
             StudioSliderRow(title: "描边宽度", value: floatSetting(\.outlineWidth), range: 0.4...6.0,
-                            tint: accent, symbol: "pencil.tip", format: "%.1f px")
+                            format: "%.1f px", tint: accent, symbol: "pencil.tip")
             StudioSliderRow(title: "贴图染色", value: floatSetting(\.tuning.outlineColorStrength), range: 0...1,
                             tint: accent, symbol: "eyedropper")
             StudioSliderRow(title: "描边不透明度", value: floatSetting(\.tuning.outlineOpacity), range: 0.2...1,
