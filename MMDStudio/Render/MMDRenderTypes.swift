@@ -231,7 +231,9 @@ struct MMDOrbitCamera {
 
     mutating func fit(bounds: MMDBox) {
         target = bounds.center
-        distance = max(bounds.radius * 3.9, 4)
+        // 4.5 倍半径：模型约占屏幕高度三分之二，正好落在
+        // 顶部画风条与底部命令坞之间，腿和脚不会被浮层挡住。
+        distance = max(bounds.radius * 4.5, 4)
         pitch = 0.08
         yaw = 0
         fovDegrees = 30

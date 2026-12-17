@@ -80,8 +80,11 @@ for STYLE in 0 1 2 3 4; do
     -MMDSmokeStyle "$STYLE" \
     -MMDSmokeFrame 45 \
     -MMDSmokeHold 8
-  sleep 18
+  sleep 14
   xcrun simctl io "$DEVICE" screenshot "$SHOTS/style_$STYLE.png" 2>&1 || true
+  sleep 4
+  # 再截一张：区分渲染瑕疵是持续存在还是偶发的一帧。
+  xcrun simctl io "$DEVICE" screenshot "$SHOTS/style_${STYLE}_b.png" 2>&1 || true
   if [ -f "$CONTAINER/Documents/smoke-report.txt" ]; then
     cp "$CONTAINER/Documents/smoke-report.txt" "$SHOTS/report_$STYLE.txt"
     cat "$SHOTS/report_$STYLE.txt"

@@ -689,9 +689,10 @@ private struct StylePresetBar: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    // 五个画风全部一屏可见：去掉图标只留文字，
+                    // 窄屏（402pt）也能排下，不需要横向滑动去找「写实」。
                     ForEach(MMDRenderStyle.allCases) { style in
                         StudioChip(title: style.rawValue,
-                                   symbol: styleSymbol(style),
                                    isActive: style == selection,
                                    tint: StudioPalette.accent(for: style)) {
                             withAnimation(.easeOut(duration: 0.18)) {
@@ -717,15 +718,6 @@ private struct StylePresetBar: View {
         .studioGlass(radius: 19)
     }
 
-    private func styleSymbol(_ style: MMDRenderStyle) -> String {
-        switch style {
-        case .mmd: return "circle.hexagongrid.fill"
-        case .genshin: return "sparkles"
-        case .starRail: return "star.fill"
-        case .zenless: return "bolt.fill"
-        case .realistic: return "camera.aperture"
-        }
-    }
 }
 
 /// 底部主命令坞：固定六格 —— 动作、材质、表情、灯光、物理、更多。
