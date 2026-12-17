@@ -211,7 +211,7 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
 
         meshOpaquePipeline = try makePipeline("mmd_mesh_vertex", "mmd_mesh_fragment", blending: false, sampleCount: sampleCount)
         meshTransparentPipeline = try makePipeline("mmd_mesh_vertex", "mmd_mesh_fragment", blending: true, sampleCount: sampleCount)
-        edgePipeline = try makePipeline("mmd_edge_vertex", "mmd_edge_fragment", blending: false, sampleCount: sampleCount)
+        edgePipeline = try makePipeline("mmd_edge_vertex", "mmd_edge_fragment", blending: true, sampleCount: sampleCount)
         contactShadowPipeline = try makePipeline("mmd_contact_shadow_vertex", "mmd_contact_shadow_fragment", blending: true, sampleCount: sampleCount)
         backdropPipeline = try makePipeline("mmd_backdrop_vertex", "mmd_backdrop_fragment", blending: false, sampleCount: sampleCount)
         backdropImagePipeline = try makePipeline("mmd_backdrop_vertex", "mmd_backdrop_image_fragment", blending: false, sampleCount: sampleCount)
@@ -525,61 +525,17 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
         let projection = mmdPerspective(fovYRadians: mmdRadians(fovDegrees),
                                         aspect: aspect, near: near, far: far)
 
-        var scene = MMDSceneUniforms()
-        scene.viewProjection = projection * viewMatrix
-        scene.view = viewMatrix
-        scene.model = matrix_identity_float4x4
-        scene.normalMatrix = matrix_identity_float4x4
         let lightSettings = document.renderSettings
-        let activeLights = Array(lightSettings.lights.filter(\.enabled).prefix(8))
-        var lightUniforms = activeLights.map { $0.uniform }
-        while lightUniforms.count < 8 { lightUniforms.append(.zero) }
-        scene.lights = (lightUniforms[0], lightUniforms[1], lightUniforms[2], lightUniforms[3],
-                        lightUniforms[4], lightUniforms[5], lightUniforms[6], lightUniforms[7])
-        scene.lightCount = SIMD4<Float>(Float(activeLights.count),
-                                        max(0.05, min(1.0, lightSettings.lightAmbient)),
-                                        max(0.5, min(2.0, lightSettings.exposure)),
-                                        max(2.0, min(5.0, lightSettings.style.toonSteps)))
-        if let firstSun = lightSettings.lights.first(where: { $0.kind == .sun && $0.enabled }) {
-            let direction = simd_length(firstSun.direction) > 0.0001
-                ? simd_normalize(firstSun.direction)
-                : SIMD3<Float>(0.4, 0.8, 0.5)
-            scene.lightDirection = SIMD4<Float>(direction.x, direction.y, direction.z, 0)
-            scene.lightColor = SIMD4<Float>(firstSun.color.x * firstSun.intensity,
-                                            firstSun.color.y * firstSun.intensity,
-                                            firstSun.color.z * firstSun.intensity, 1)
-        } else {
-            scene.lightDirection = SIMD4<Float>(0.4, 0.8, 0.5, 0)
-            scene.lightColor = SIMD4<Float>(0.95, 0.95, 1.0, 1)
-        }
-        scene.ambientColor = SIMD4<Float>(0.18, 0.18, 0.21,
-                                          max(0.55, min(1.75, lightSettings.saturation)))
-        scene.lightParams = SIMD4<Float>(max(0.05, min(1.0, lightSettings.lightAmbient)),
-                                         max(0.0, min(1.0, lightSettings.lightFill)),
-                                         max(0.0, min(1.0, lightSettings.lightRim)),
-                                         max(0.5, min(2.0, lightSettings.exposure)))
-        scene.cameraPosition = SIMD4<Float>(eye.x, eye.y, eye.z, 1)
         let groundY = mesh.bounds.minPoint.y
         let gridSpacing = max(0.05, mesh.bounds.height / 20)
-        scene.params = SIMD4<Float>(groundY + 0.002, gridSpacing,
-                                    lightSettings.edgeScale, lightSettings.style.index)
-        scene.viewportSize = SIMD4<Float>(Float(width), Float(height), 0, 0)
-        scene.gradeParams = SIMD4<Float>(max(0.70, min(1.60, lightSettings.contrast)),
-                                         max(0.0, min(2.0, lightSettings.bloom)),
-                                         max(0.0, min(1.4, lightSettings.vignette)),
-                                         max(0.0, min(2.0, lightSettings.reflection)))
-        scene.toonParams = SIMD4<Float>(max(0.0, min(0.45, lightSettings.toonSoftness)),
-                                        max(0.0, min(1.0, lightSettings.toonShadowLift)),
-                                        max(0.0, min(1.0, lightSettings.toonRim)), 0)
-        scene.toonShadowTint = lightSettings.toonShadowTint
-        scene.worldParams = SIMD4<Float>(max(0, lightSettings.worldScattering),
-                                         max(0, lightSettings.worldIntensity), 0, 0)
-        scene.worldSkyColor = lightSettings.worldSkyColor
-        scene.worldGroundColor = lightSettings.worldGroundColor
-        scene.renderParams = SIMD4<Float>(max(0.5, min(4.0, lightSettings.outlineWidth)),
-                                      max(0.0, min(2.0, lightSettings.specularStrength)),
-                                      max(0.0, min(1.0, lightSettings.skinScatter)),
-                                      lightSettings.useSDEFSkinning ? 1 : 0)
+        var scene = makeSceneUniforms(renderSettings: lightSettings,
+                                      viewProjection: projection * viewMatrix,
+                                      view: viewMatrix,
+                                      eye: eye,
+                                      groundY: groundY,
+                                      gridSpacing: gridSpacing,
+                                      viewportWidth: Float(width),
+                                      viewportHeight: Float(height))
 
         // 视频帧跳过 MSAA：4K 下 4× 是单项最大的 GPU 开销，
         // 编码器自己的滤波会掩掉差别。
@@ -803,16 +759,29 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
                 encoder.setVertexBuffer(paletteBuffer, offset: 0, index: 8)
             }
             encoder.setVertexBuffer(mesh.sdefBuffer, offset: 0, index: 9)
+            var edgeScene = scene
+            encoder.setFragmentBytes(&edgeScene, length: MemoryLayout<MMDSceneUniforms>.stride, index: 1)
             encoder.setCullMode(.front)
             for submesh in mesh.subMeshes {
                 let materialIndex = submesh.materialIndex
                 guard document.materialSettings.indices.contains(materialIndex) else { continue }
                 let settings = document.materialSettings[materialIndex]
+                let material = model.materials[materialIndex]
+                // 半透明与内衬不描边：薄纱描黑边会像一圈脏影子，内衬的边
+                // 还会从外裙下面露出来。
                 guard settings.visible, settings.hasEdge, settings.edgeSize > 0,
-                      settings.diffuse.w >= 0.999 else { continue }
+                      settings.diffuse.w >= 0.999,
+                      !Self.isLiningMaterial(material) else { continue }
+                let hasTexture = settings.useTexture && material.textureIndex >= 0
+                let baseTexture = hasTexture
+                    ? textures.embeddedOrFallback(index: material.textureIndex, model: model,
+                                                  baseDirectory: baseDirectory, fallbackRoot: fallbackRoot)
+                    : textures.whiteTexture
+                encoder.setFragmentTexture(baseTexture, index: 0)
                 var uniforms = makeMaterialUniforms(document: document, materialIndex: materialIndex,
                                                     transparent: false, flags: 0,
-                                                    texturePresent: false, spherePresent: false, toonPresent: false)
+                                                    texturePresent: hasTexture, spherePresent: false,
+                                                    toonPresent: false)
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 7)
                 encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,
@@ -1150,6 +1119,102 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
         lastMorphWeights = weights
     }
 
+    // MARK: - 统一的场景 uniform 规则
+
+    /// 实时画布与离线导出共用同一份场景 uniform 组装规则。
+    ///
+    /// 之前两条路径各写一遍光源、环境、调色与风格参数，改一处漏一处，
+    /// 表现就是「画布正常、保存出来颜色不一样」。这里收拢成唯一入口：
+    /// 调用方只决定矩阵、视口与地面高度，其余全部由此计算。
+    private func makeSceneUniforms(renderSettings: MMDRenderSettings,
+                                   viewProjection: simd_float4x4,
+                                   view: simd_float4x4,
+                                   eye: SIMD3<Float>,
+                                   groundY: Float,
+                                   gridSpacing: Float,
+                                   viewportWidth: Float,
+                                   viewportHeight: Float) -> MMDSceneUniforms {
+        var scene = MMDSceneUniforms()
+        scene.viewProjection = viewProjection
+        scene.view = view
+        scene.model = matrix_identity_float4x4
+        scene.normalMatrix = matrix_identity_float4x4
+
+        let profile = renderSettings.style.profile
+        let tuning = renderSettings.tuning
+
+        let activeLights = Array(renderSettings.lights.filter(\.enabled).prefix(8))
+        var lightUniforms = activeLights.map { $0.uniform }
+        while lightUniforms.count < 8 { lightUniforms.append(.zero) }
+        scene.lights = (lightUniforms[0], lightUniforms[1], lightUniforms[2], lightUniforms[3],
+                        lightUniforms[4], lightUniforms[5], lightUniforms[6], lightUniforms[7])
+        scene.lightCount = SIMD4<Float>(Float(activeLights.count),
+                                        clamp(renderSettings.lightAmbient, 0.05, 1.0),
+                                        clamp(renderSettings.exposure, 0.5, 2.0),
+                                        max(2.0, min(5.0, renderSettings.style.toonSteps)))
+        if let firstSun = renderSettings.lights.first(where: { $0.kind == .sun && $0.enabled }) {
+            let direction = simd_length(firstSun.direction) > 0.0001
+                ? simd_normalize(firstSun.direction)
+                : SIMD3<Float>(0.4, 0.8, 0.5)
+            scene.lightDirection = SIMD4<Float>(direction.x, direction.y, direction.z, 0)
+            scene.lightColor = SIMD4<Float>(firstSun.color.x * firstSun.intensity,
+                                            firstSun.color.y * firstSun.intensity,
+                                            firstSun.color.z * firstSun.intensity, 1)
+        } else {
+            let intensity = clamp(renderSettings.lightIntensity, 0.2, 2)
+            scene.lightDirection = SIMD4<Float>(0.4, 0.8, 0.5, 0)
+            scene.lightColor = SIMD4<Float>(0.95 * intensity, 0.95 * intensity, 1.0 * intensity, 1)
+        }
+        // ambientColor.a 在着色器里当作整体饱和度使用。
+        scene.ambientColor = SIMD4<Float>(profile.ambientColor.x, profile.ambientColor.y,
+                                          profile.ambientColor.z,
+                                          clamp(renderSettings.saturation, 0.4, 2.0))
+        scene.lightParams = SIMD4<Float>(clamp(renderSettings.lightAmbient, 0.05, 1.0),
+                                         clamp(renderSettings.lightFill, 0.0, 1.0),
+                                         clamp(renderSettings.lightRim, 0.0, 1.0),
+                                         clamp(renderSettings.exposure, 0.5, 2.0))
+        scene.cameraPosition = SIMD4<Float>(eye.x, eye.y, eye.z, 1)
+        scene.params = SIMD4<Float>(groundY + 0.002, gridSpacing,
+                                    renderSettings.edgeScale, renderSettings.style.index)
+        scene.viewportSize = SIMD4<Float>(max(1, viewportWidth), max(1, viewportHeight), 0, 0)
+        scene.gradeParams = SIMD4<Float>(clamp(renderSettings.contrast, 0.70, 1.60),
+                                         clamp(renderSettings.bloom, 0.0, 2.0),
+                                         clamp(renderSettings.vignette, 0.0, 1.4),
+                                         clamp(renderSettings.reflection, 0.0, 2.0))
+        scene.toonParams = SIMD4<Float>(clamp(renderSettings.toonSoftness, 0.0, 0.45),
+                                        clamp(renderSettings.toonShadowLift, 0.0, 1.0),
+                                        clamp(renderSettings.toonRim, 0.0, 1.0), 0)
+        scene.toonShadowTint = renderSettings.toonShadowTint
+        scene.worldParams = SIMD4<Float>(max(0, renderSettings.worldScattering),
+                                         max(0, renderSettings.worldIntensity), 0, 0)
+        scene.worldSkyColor = renderSettings.worldSkyColor
+        scene.worldGroundColor = renderSettings.worldGroundColor
+        scene.renderParams = SIMD4<Float>(clamp(renderSettings.outlineWidth, 0.5, 6.0),
+                                          clamp(renderSettings.specularStrength, 0.0, 2.0),
+                                          clamp(renderSettings.skinScatter, 0.0, 1.0),
+                                          renderSettings.useSDEFSkinning ? 1 : 0)
+
+        // 风格化光效：把当前画风的轮廓光、高光阈值、色调映射、
+        // 描边与后期参数打包给着色器。
+        scene.styleLight = SIMD4<Float>(max(0.5, tuning.rimPower),
+                                        clamp(tuning.specularThreshold, 0.05, 0.95),
+                                        max(0.25, tuning.specularPowerScale),
+                                        max(0.0, tuning.hairHighlight))
+        scene.styleRimColor = profile.rimTint
+        scene.styleSecondRim = profile.secondRimTint
+        scene.stylePost = SIMD4<Float>(clamp(tuning.bloomThreshold, 0.20, 1.20),
+                                       clamp(tuning.toneCurve, 0, 3),
+                                       clamp(tuning.highlightTint, 0.0, 0.5), 0)
+        scene.styleOutline = SIMD4<Float>(1.0,
+                                          clamp(tuning.outlineColorStrength, 0.0, 1.0),
+                                          clamp(tuning.outlineOpacity, 0.0, 1.0), 0)
+        return scene
+    }
+
+    private func clamp(_ value: Float, _ lower: Float, _ upper: Float) -> Float {
+        max(lower, min(upper, value))
+    }
+
     private func makeMaterialUniforms(document: MMDModelDocument, materialIndex: Int,
                                       transparent: Bool, flags: UInt32,
                                       texturePresent: Bool, spherePresent: Bool,
@@ -1186,23 +1251,27 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
             ? renderSettings.renderMode : .realistic
         uniforms.renderMode = effectiveRenderMode.index
 
-        // 卡通着色器要知道哪些面是皮肤（明暗交界处有暖色
-        // 透光），哪些是金属（更硬更亮的高光）。
-        // PMX 没有材质类型字段，
-        // 作者写的名字是唯一可用的信号。
-        let materialName = (material.name + " " + material.nameEn).lowercased()
-        let isSkin = materialName.contains("肌") || materialName.contains("skin")
-            || materialName.contains("顔") || materialName.contains("face")
-            || materialName.contains("body") || materialName.contains("体")
-            || materialName.contains("腕") || materialName.contains("脚")
-            || materialName.contains("足")
-        let isMetal = materialName.contains("金属") || materialName.contains("metal")
-            || materialName.contains("刀") || materialName.contains("剣")
-            || materialName.contains("鎧") || materialName.contains("armor")
-            || materialName.contains("belt") || materialName.contains("バックル")
+        // 材质大类：名字识别 + 手工覆盖。它决定皮肤透光、头发双段高光、
+        // 金属反射、描边粗细与阴影软硬。PMX 没有类型字段，名字是唯一信号。
+        let materialClass: MMDMaterialClass
+        if settings.materialClassRaw > 0,
+           let override = MMDMaterialClass(rawValue: settings.materialClassRaw - 1) {
+            materialClass = override
+        } else {
+            materialClass = MMDMaterialClass.classify(material: material,
+                                                      isLining: Self.isLiningMaterial(material))
+        }
+        let rule = MMDStyleResolver.resolve(style: renderSettings.style,
+                                            renderSettings: renderSettings,
+                                            materialClass: materialClass,
+                                            settings: settings)
+        uniforms.styleRamp = rule.ramp
+        uniforms.styleShadow = rule.shadow
+        uniforms.styleSpecularRim = rule.specularRim
+        uniforms.styleMaterial = rule.material
         uniforms.toonControl = SIMD4<Float>(1.0,
-                                            isMetal ? 1.0 : 0.0,
-                                            isSkin ? 1.0 : 0.0,
+                                            materialClass == .metal ? 1.0 : 0.0,
+                                            materialClass == .skin ? 1.0 : 0.0,
                                             1.0)
 
         var materialFlags: UInt32 = flags
@@ -1341,7 +1410,12 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
                 encoder.setRenderPipelineState(edgePipeline)
                 encoder.setDepthStencilState(overlayDepthState)
                 encoder.setDepthBias(0.0006, slopeScale: 1.2, clamp: 0)
-                if let palette = item.paletteBuffer { encoder.setVertexBuffer(palette, offset: 0, index: 7) }
+                // 描边着色器的槽位与主体相反：palette 在 8、SDEF 在 9。
+                if let palette = item.paletteBuffer { encoder.setVertexBuffer(palette, offset: 0, index: 8) }
+                encoder.setVertexBuffer(item.mesh.sdefBuffer, offset: 0, index: 9)
+                setScene(scene, encoder: encoder, vertexIndex: 6)
+                var edgeScene = scene
+                encoder.setFragmentBytes(&edgeScene, length: MemoryLayout<MMDSceneUniforms>.stride, index: 1)
                 encoder.setCullMode(.front)
                 for submesh in item.mesh.subMeshes {
                     let materialIndex = submesh.materialIndex
@@ -1351,10 +1425,16 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
                     let settings = item.materialSettings[materialIndex]
                     guard settings.visible, settings.hasEdge, settings.edgeSize > 0,
                           settings.diffuse.w >= 0.999 else { continue }
+                    let hasTexture = settings.useTexture && material.textureIndex >= 0
+                    let baseTexture = hasTexture
+                        ? textures.embeddedOrFallback(index: material.textureIndex, model: item.model,
+                                                     baseDirectory: item.baseDirectory, fallbackRoot: item.fallbackRoot)
+                        : textures.whiteTexture
+                    encoder.setFragmentTexture(baseTexture, index: 0)
                     var uniforms = makeMaterialUniforms(renderSettings: document.renderSettings,
                                                         material: material, settings: settings,
                                                         transparent: false, flags: 0,
-                                                        texturePresent: false, spherePresent: false, toonPresent: false)
+                                                        texturePresent: hasTexture, spherePresent: false, toonPresent: false)
                     encoder.setVertexBytes(&uniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 7)
                     encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 0)
                     encoder.drawIndexedPrimitives(type: .triangle, indexCount: submesh.indexCount,
@@ -1601,64 +1681,17 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
         let pose = skeleton.solve(animations: animations, model: model, ikEnabled: document.ikEnabled)
         currentPose = pose
 
-        var scene = MMDSceneUniforms()
-        scene.viewProjection = canvasAdjustedProjection(projection, document: document) * viewMatrix
-        scene.view = viewMatrix
-        scene.model = matrix_identity_float4x4
-        scene.normalMatrix = matrix_identity_float4x4
-        let intensity = max(0.2, min(2, document.renderSettings.lightIntensity))
         let lightSettings = document.renderSettings
-        let activeLights = Array(lightSettings.lights.filter(\.enabled).prefix(8))
-        var lightUniforms = activeLights.map { $0.uniform }
-        while lightUniforms.count < 8 { lightUniforms.append(.zero) }
-        scene.lights = (lightUniforms[0], lightUniforms[1], lightUniforms[2], lightUniforms[3],
-                        lightUniforms[4], lightUniforms[5], lightUniforms[6], lightUniforms[7])
-        scene.lightCount = SIMD4<Float>(Float(activeLights.count),
-                                        max(0.05, min(1.0, lightSettings.lightAmbient)),
-                                        max(0.5, min(2.0, lightSettings.exposure)),
-                                        max(2.0, min(5.0, lightSettings.style.toonSteps)))
-        if let firstSun = lightSettings.lights.first(where: { $0.kind == .sun && $0.enabled }) {
-            let direction = simd_length(firstSun.direction) > 0.0001
-                ? simd_normalize(firstSun.direction)
-                : SIMD3<Float>(0.4, 0.8, 0.5)
-            scene.lightDirection = SIMD4<Float>(direction.x, direction.y, direction.z, 0)
-            scene.lightColor = SIMD4<Float>(firstSun.color.x * firstSun.intensity,
-                                            firstSun.color.y * firstSun.intensity,
-                                            firstSun.color.z * firstSun.intensity, 1)
-        } else {
-            scene.lightDirection = SIMD4<Float>(0.4, 0.8, 0.5, 0)
-            scene.lightColor = SIMD4<Float>(0.95 * intensity, 0.95 * intensity, 1.0 * intensity, 1)
-        }
-        scene.ambientColor = SIMD4<Float>(0.18, 0.18, 0.21,
-                                          max(0.55, min(1.75, lightSettings.saturation)))
-        scene.lightParams = SIMD4<Float>(max(0.05, min(1.0, lightSettings.lightAmbient)),
-                                         max(0.0, min(1.0, lightSettings.lightFill)),
-                                         max(0.0, min(1.0, lightSettings.lightRim)),
-                                         max(0.5, min(2.0, lightSettings.exposure)))
-        scene.cameraPosition = SIMD4<Float>(eye.x, eye.y, eye.z, 1)
         let groundY = bounds.minPoint.y
         let gridSpacing = max(0.05, bounds.height / 20)
-        scene.params = SIMD4<Float>(groundY + 0.002, gridSpacing,
-                                    document.renderSettings.edgeScale,
-                                    lightSettings.style.index)
-        scene.viewportSize = SIMD4<Float>(Float(max(1, view.drawableSize.width)),
-                                          Float(max(1, view.drawableSize.height)), 0, 0)
-        scene.gradeParams = SIMD4<Float>(max(0.70, min(1.60, lightSettings.contrast)),
-                                         max(0.0, min(2.0, lightSettings.bloom)),
-                                         max(0.0, min(1.4, lightSettings.vignette)),
-                                         max(0.0, min(2.0, lightSettings.reflection)))
-        scene.toonParams = SIMD4<Float>(max(0.0, min(0.45, lightSettings.toonSoftness)),
-                                        max(0.0, min(1.0, lightSettings.toonShadowLift)),
-                                        max(0.0, min(1.0, lightSettings.toonRim)), 0)
-        scene.toonShadowTint = lightSettings.toonShadowTint
-        scene.worldParams = SIMD4<Float>(max(0, lightSettings.worldScattering),
-                                         max(0, lightSettings.worldIntensity), 0, 0)
-        scene.worldSkyColor = lightSettings.worldSkyColor
-        scene.worldGroundColor = lightSettings.worldGroundColor
-        scene.renderParams = SIMD4<Float>(max(0.5, min(4.0, lightSettings.outlineWidth)),
-                                      max(0.0, min(2.0, lightSettings.specularStrength)),
-                                      max(0.0, min(1.0, lightSettings.skinScatter)),
-                                      lightSettings.useSDEFSkinning ? 1 : 0)
+        var scene = makeSceneUniforms(renderSettings: lightSettings,
+                                      viewProjection: canvasAdjustedProjection(projection, document: document) * viewMatrix,
+                                      view: viewMatrix,
+                                      eye: eye,
+                                      groundY: groundY,
+                                      gridSpacing: gridSpacing,
+                                      viewportWidth: Float(max(1, view.drawableSize.width)),
+                                      viewportHeight: Float(max(1, view.drawableSize.height)))
 
         encoder.setViewport(MTLViewport(originX: 0, originY: 0,
                                         width: Double(view.drawableSize.width),
@@ -1782,17 +1815,29 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
                 encoder.setVertexBuffer(paletteBuffer, offset: 0, index: 8)
             }
             encoder.setVertexBuffer(mesh.sdefBuffer, offset: 0, index: 9)
+            var edgeScene = scene
+            encoder.setFragmentBytes(&edgeScene, length: MemoryLayout<MMDSceneUniforms>.stride, index: 1)
             encoder.setCullMode(.front)
             for submesh in mesh.subMeshes {
                 let materialIndex = submesh.materialIndex
                 guard document.materialSettings.indices.contains(materialIndex) else { continue }
                 let settings = document.materialSettings[materialIndex]
                 let material = model.materials[materialIndex]
+                // 半透明与内衬不描边：薄纱描黑边会像一圈脏影子，内衬的边
+                // 还会从外裙下面露出来。
                 guard settings.visible, settings.hasEdge, settings.edgeSize > 0,
-                      settings.diffuse.w >= 0.999 else { continue }
+                      settings.diffuse.w >= 0.999,
+                      !Self.isLiningMaterial(material) else { continue }
+                let hasTexture = settings.useTexture && material.textureIndex >= 0
+                let baseTexture = hasTexture
+                    ? textures.embeddedOrFallback(index: material.textureIndex, model: model,
+                                                  baseDirectory: baseDirectory, fallbackRoot: fallbackRoot)
+                    : textures.whiteTexture
+                encoder.setFragmentTexture(baseTexture, index: 0)
                 let uniforms = makeMaterialUniforms(document: document, materialIndex: materialIndex,
                                                     transparent: false, flags: 0,
-                                                    texturePresent: false, spherePresent: false, toonPresent: false)
+                                                    texturePresent: hasTexture, spherePresent: false,
+                                                    toonPresent: false)
                 var materialUniforms = uniforms
                 encoder.setVertexBytes(&materialUniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 7)
                 encoder.setFragmentBytes(&materialUniforms, length: MemoryLayout<MMDMaterialUniforms>.stride, index: 0)
@@ -2009,25 +2054,33 @@ final class MMDRenderer: NSObject, MTKViewDelegate {
     }
 
     private func makeBackdrop(document: MMDModelDocument) -> MMDStudioBackdropUniforms {
-        let background = document.renderSettings.backgroundColor
-        let style = document.renderSettings.style
-        var glow = SIMD3<Float>(0.30, 0.46, 0.62)
-        switch style {
-        case .mmd: glow = SIMD3<Float>(0.30, 0.46, 0.62)
-        case .genshin: glow = SIMD3<Float>(0.58, 0.42, 0.30)
-        case .starRail: glow = SIMD3<Float>(0.26, 0.36, 0.66)
-        case .zenless: glow = SIMD3<Float>(0.62, 0.34, 0.22)
-        }
-        let top = SIMD4<Float>(min(1, background.x * 1.25 + 0.035),
+        let settings = document.renderSettings
+        let profile = settings.style.profile
+        let tuning = settings.tuning
+        let top: SIMD4<Float>
+        let bottom: SIMD4<Float>
+        let glow: SIMD4<Float>
+        if tuning.followStyleBackdrop {
+            // 每套画风自带摄影棚：原神是通透的天光、星穹是深空蓝、
+            // 绝区零是暗底霓虹、写实是中性灰棚。
+            top = profile.backdropTop
+            bottom = profile.backdropBottom
+            glow = profile.backdropGlow
+        } else {
+            let background = settings.backgroundColor
+            top = SIMD4<Float>(min(1, background.x * 1.25 + 0.035),
                                min(1, background.y * 1.22 + 0.040),
                                min(1, background.z * 1.18 + 0.050), 1)
-        let bottom = SIMD4<Float>(background.x * 0.42,
-                                  background.y * 0.40,
+            bottom = SIMD4<Float>(background.x * 0.42, background.y * 0.40,
                                   background.z * 0.44, 1)
+            glow = profile.backdropGlow
+        }
         return MMDStudioBackdropUniforms(topColor: top,
                                          bottomColor: bottom,
-                                         glowColor: SIMD4<Float>(glow.x, glow.y, glow.z, 1),
-                                         params: SIMD4<Float>(0.60, 0.42, 0, 0))
+                                         glowColor: glow,
+                                         params: SIMD4<Float>(clamp(tuning.backdropGlow, 0.0, 1.0),
+                                                              clamp(tuning.backdropVignette, 0.0, 1.0),
+                                                              0, 0))
     }
 
     private func rebuildGroundOverlays(bounds: MMDBox) {

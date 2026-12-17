@@ -2,7 +2,11 @@
 //  ModelViewerView.swift
 //  MMD Studio
 //
-//  画布：Metal 视图、底栏命令、检查器面板。
+//  画布：Metal 视图、顶栏/底栏命令、浮动面板与检查器外壳。
+//
+//  界面按三层组织：顶部浮层（返回、画风条、性能、叠加开关）→ 画布 →
+//  底部命令坞与播放条。所有控件来自 StudioDesign，颜色、间距与命中
+//  区域统一由设计令牌决定。
 //
 
 import SwiftUI
@@ -20,52 +24,33 @@ struct ModelScreen: View {
     var body: some View {
         Group {
             if let document {
-                ModelViewerView(document: document)
+                ModelViewerView(document: document, title: entry.displayName)
             } else if let loadError {
-                VStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.orange)
-                    Text("模型加载失败")
-                        .font(.headline)
-                    Text(loadError)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 30)
-                }
+                StudioEmptyState(symbol: "exclamationmark.triangle",
+                                 title: "模型加载失败",
+                                 detail: loadError)
             } else {
-                ProgressView("正在解析 PMX…")
-                    .tint(.cyan)
-            }
-        }
-        .navigationTitle(entry.displayName)
-        .navigationBarTitleDisplayMode(.inline)
-        // 这个界面以全屏 cover 呈现，本身就没有
-        // 交互式返回手势。所以退出只有一条路：
-        // 这个按钮。在 representable 里关掉
-        // UINavigationController 的手势并不管用 —— SwiftUI 每次
-        // 出现后又把它打开，这就是从左边缘绕轨道拖拽
-        // 仍会把画布关掉的原因。
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .tint(StudioPalette.accent)
+                    Text("正在解析 PMX…")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(StudioPalette.inkSecondary)
                 }
-                .accessibilityLabel("返回模型库")
             }
         }
+        .background(Color.black.ignoresSafeArea())
+        // 导航栏整体隐藏，顶部由画布自己排：返回键、标题、性能胶囊
+        // 与画风条都在同一条安全区内，不再和系统导航栏抢位置。
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .task {
             guard document == nil, loadError == nil else { return }
             let entry = self.entry
             let store = self.store
             do {
-                // 4 万顶点的 PMX 加上它的挂件，解析要好几秒。
-                // 放在主线程会把 UI 卡到看门狗杀进程，
-                // 看起来就像「复杂模型」一开
-                // 就崩。
+                // 4 万顶点的 PMX 加上挂件，解析要好几秒。放主线程会被
+                // 看门狗杀掉，表现为「复杂模型一打开就崩」。
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try store.open(entry)
                 }.value
@@ -76,16 +61,40 @@ struct ModelScreen: View {
         }
         .onDisappear {
             document?.pause()
-            // 现在每个片段只有库里的那一份；旧版按文档
-            // 导入暂存的东西，画布关闭时都可以清掉。
             MMDMotionLibrary.shared.purgeSessionCache()
         }
+    }
+}
+
+/// 加载失败/空状态的标准版式。
+struct StudioEmptyState: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(StudioPalette.warning)
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(StudioPalette.ink)
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(StudioPalette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 struct ModelViewerView: View {
 
     @ObservedObject var document: MMDModelDocument
+    var title: String = ""
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showMaterials = false
     @State private var showTextures = false
@@ -98,8 +107,9 @@ struct ModelViewerView: View {
     @State private var showMotionLibrary = false
     @State private var showExportStudio = false
     @State private var showPoseImporter = false
+    @State private var showStyleStudio = false
+    @State private var showHUDDetails = false
     @State private var motionError: String?
-    @State private var showModelDetails = false
     @State private var toast: String?
     @State private var isScrubbingInspector = false
     /// 当前打开的浮层面板。用画布内浮层代替系统 Menu：菜单在每秒被性能
@@ -107,45 +117,44 @@ struct ModelViewerView: View {
     @State private var palettePage: CanvasPalette.Page?
     @StateObject private var recorder = MMDScreenRecorder.shared
 
+    private var styleAccent: Color { StudioPalette.accent(for: document.renderSettings.style) }
+
     var body: some View {
         ZStack {
             MMDMetalView(document: document)
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea()
 
-            VStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    StylePresetStrip(selection: $document.renderSettings.style,
-                                     renderMode: $document.renderSettings.renderMode)
+            VStack(spacing: 8) {
+                topBar
+                StylePresetBar(selection: $document.renderSettings.style,
+                               onTune: { showStyleStudio = true })
+                if showHUDDetails {
+                    performanceCard
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                HStack {
                     if (inspectorIsOpen || isScrubbingInspector) && document.hasMotion {
                         inspectorScrubBar
                     }
-                    if document.sceneEditEnabled {
+                    Spacer(minLength: 0)
+                    displayToggles
+                }
+                if document.sceneEditEnabled {
+                    HStack {
                         CanvasTransformBar(document: document)
-                    }
-                    HStack(alignment: .top) {
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 6) {
-                            if document.renderSettings.showPerformanceHUD {
-                                performanceBadge
-                            }
-                            displayToggles
-                        }
+                        Spacer(minLength: 0)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                Spacer()
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+
             if let toast {
                 VStack {
                     Spacer()
-                    Text(toast)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.black.opacity(0.72), in: Capsule())
-                        .padding(.bottom, 86)
+                    StudioToast(text: toast)
+                        .padding(.bottom, 150)
                 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                 .allowsHitTesting(false)
@@ -172,8 +181,12 @@ struct ModelViewerView: View {
                 )
                 compactPlaybackBar
             }
-            .padding(.top, 5)
-            .background(.black.opacity(0.18))
+            .padding(.top, 4)
+            .background(
+                LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.42)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .mmdPhotoCaptured)) { note in
             showToast(note.object as? Bool == true ? "渲染图已保存到相册" : "渲染失败，请查看日志")
@@ -215,17 +228,23 @@ struct ModelViewerView: View {
                 NavigationStack { LightingInspectorView(document: document) }
             }
         }
+        .sheet(isPresented: $showStyleStudio) {
+            StyleStudioView(document: document)
+        }
         .sheet(isPresented: $showRenderStudio) {
+            // 渲染工作台内容多，直接给大窗，自带 NavigationStack。
             RenderStudioView(document: document)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showSceneEditor) {
             InspectorPanel(document: document) {
-                SceneEditorView(document: document)
+                NavigationStack { SceneEditorView(document: document) }
             }
         }
         .sheet(isPresented: $showSettings) {
+            // SettingsInspectorView 自带 NavigationStack。
             InspectorPanel(document: document) {
                 SettingsInspectorView(document: document)
             }
@@ -246,8 +265,6 @@ struct ModelViewerView: View {
         .sheet(isPresented: $showMotionLibrary) {
             MotionLibraryPicker(document: document)
         }
-        // 原来这里还有一个「导出 / 导入姿势 / 重置物理」的导航栏 Menu。它的三项
-        // 在「更多」浮层里都有；留着只是多一个会被画布刷新打断的下拉菜单。
         .alert("动作加载失败", isPresented: Binding(get: { motionError != nil },
                                                    set: { if !$0 { motionError = nil } })) {
             Button("好", role: .cancel) {}
@@ -262,19 +279,121 @@ struct ModelViewerView: View {
         }
     }
 
-    /// 画布右上角的常驻显示开关。
-    ///
-    /// 这类开关是「边看边调」的，藏进设置里等于没有：每开一次要弹面板、
-    /// 盖住模型、再关掉。放在画布上直接点，图标亮起即为开启。
+    // MARK: - 顶栏
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            StudioIconButton(symbol: "chevron.left", label: "返回模型库", size: 38) {
+                dismiss()
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title.isEmpty ? "模型" : title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(StudioPalette.ink)
+                    .lineLimit(1)
+                Text("\(document.renderSettings.style.rawValue) · \(document.renderSettings.style.shortTag)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(styleAccent)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            performanceChip
+        }
+    }
+
+    /// 常驻性能胶囊：只显示帧率与帧耗时，点按展开详细卡片。
+    /// 详细卡片放在画风条下方单独一行，永远不会盖住风格按钮。
+    private var performanceChip: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.18)) { showHUDDetails.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(document.renderStats.fps >= 50 ? StudioPalette.success
+                          : (document.renderStats.fps >= 28 ? StudioPalette.warning : StudioPalette.danger))
+                    .frame(width: 6, height: 6)
+                Text("\(Int(document.renderStats.fps.rounded())) FPS")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(StudioPalette.ink.opacity(0.92))
+                if document.renderStats.missingTextures > 0 {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(StudioPalette.warning)
+                }
+                Image(systemName: showHUDDetails ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(StudioPalette.inkTertiary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .studioCapsule()
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("实时渲染性能，点按展开详情")
+    }
+
+    private var performanceCard: some View {
+        StudioCard(padding: 12) {
+            HStack {
+                StudioSectionHeader(title: "性能监控",
+                                    subtitle: "v\(document.appVersionText) · \(document.renderStats.qualityLabel)")
+                Spacer(minLength: 0)
+                StudioBadge(text: String(format: "%.1f ms", document.renderStats.frameMilliseconds),
+                            tint: document.renderStats.frameMilliseconds <= 16.7
+                                ? StudioPalette.success : StudioPalette.warning)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
+                                GridItem(.flexible(), spacing: 8)],
+                      alignment: .leading, spacing: 6) {
+                metricCell("帧率", String(format: "%.0f FPS", document.renderStats.fps))
+                metricCell("CPU / GPU", String(format: "%.1f / %.1f ms",
+                                              document.renderStats.cpuMilliseconds,
+                                              document.renderStats.gpuMilliseconds))
+                metricCell("分辨率", document.renderStats.resolution)
+                metricCell("热状态", thermalLabel)
+                metricCell("三角面", "\(document.renderStats.triangles)")
+                metricCell("绘制调用", "\(document.renderStats.drawCalls)")
+                if document.renderStats.missingTextures > 0 {
+                    metricCell("缺失贴图", "\(document.renderStats.missingTextures)")
+                }
+            }
+        }
+    }
+
+    private func metricCell(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 10))
+                .foregroundStyle(StudioPalette.inkTertiary)
+            Spacer(minLength: 2)
+            Text(value)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(StudioPalette.ink.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    private var thermalLabel: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "正常"
+        case .fair: return "偏温"
+        case .serious: return "过热"
+        case .critical: return "临界"
+        @unknown default: return "未知"
+        }
+    }
+
+    /// 画布右侧的常驻显示开关，横向排成一条胶囊，位于画风条下方。
     private var displayToggles: some View {
         HStack(spacing: 2) {
-            overlayToggle("grid", "网格", isOn: $document.renderSettings.showGrid)
+            overlayToggle("grid", "地面网格", isOn: $document.renderSettings.showGrid)
             overlayToggle("figure.arms.open", "骨架", isOn: $document.renderSettings.showBones)
             overlayToggle("circle.hexagongrid", "刚体", isOn: $document.renderSettings.showRigidBodies)
         }
         .padding(3)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .studioCapsule()
     }
 
     private func overlayToggle(_ symbol: String, _ label: String,
@@ -284,61 +403,26 @@ struct ModelViewerView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .frame(width: 30, height: 26)
-                .foregroundStyle(isOn.wrappedValue
-                                 ? Color(red: 0.38, green: 0.90, blue: 0.98)
-                                 : Color.white.opacity(0.7))
-                .background(isOn.wrappedValue
-                            ? Color(red: 0.38, green: 0.90, blue: 0.98).opacity(0.24)
-                            : Color.clear,
-                            in: Capsule())
-                .contentShape(Rectangle())
+                .frame(width: 34, height: 28)
+                .foregroundStyle(isOn.wrappedValue ? Color.black.opacity(0.86) : StudioPalette.ink.opacity(0.72))
+                .background(isOn.wrappedValue ? StudioPalette.accent : Color.clear, in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : AccessibilityTraits())
     }
 
-    private var performanceBadge: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            HStack(spacing: 8) {
-                Text("\(Int(document.renderStats.fps.rounded())) FPS")
-                Text(String(format: "%.1f/%.1f ms", document.renderStats.cpuMilliseconds, document.renderStats.gpuMilliseconds))
-                if document.renderStats.missingTextures > 0 {
-                    Label("\(document.renderStats.missingTextures)", systemImage: "photo.badge.exclamationmark")
-                        .foregroundStyle(.orange)
-                }
-            }
-            .font(.caption2.monospacedDigit().weight(.semibold))
-            Text("v\(document.appVersionText) · \(document.renderStats.resolution) · \(document.renderStats.qualityLabel)")
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.6))
-            if showModelDetails {
-                Text("\(document.renderStats.triangles) tris · \(document.renderStats.drawCalls) calls")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-        }
-        .foregroundStyle(.white.opacity(0.9))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onTapGesture {
-            withAnimation(.easeOut(duration: 0.2)) { showModelDetails.toggle() }
-        }
-        .accessibilityLabel("实时渲染性能")
-    }
-
     private var inspectorIsOpen: Bool {
         showMaterials || showTextures || showMorphs || showBones || showLights ||
-        showRenderStudio || showSceneEditor || showSettings
+        showRenderStudio || showSceneEditor || showSettings || showStyleStudio
     }
 
     private var inspectorScrubBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "timeline.selection")
-                .font(.caption)
-                .foregroundStyle(Color(red: 0.38, green: 0.90, blue: 0.98))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(styleAccent)
             Slider(value: Binding(get: { Double(min(document.currentFrame, document.duration)) },
                                   set: { document.seek(to: Float($0)) }),
                    in: 0...Double(max(document.duration, 0.1)),
@@ -346,15 +430,15 @@ struct ModelViewerView: View {
                        isScrubbingInspector = editing
                        if editing { closeAllInspectors() }
                    })
-                .tint(Color(red: 0.38, green: 0.90, blue: 0.98))
+                .tint(styleAccent)
             Text(document.timeText)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.8))
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(StudioPalette.inkSecondary)
                 .frame(minWidth: 42, alignment: .trailing)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .frame(height: 40)
+        .studioCapsule()
     }
 
     private func closeAllInspectors() {
@@ -372,8 +456,6 @@ struct ModelViewerView: View {
 
     @ViewBuilder
     private func paletteOverlay(_ page: CanvasPalette.Page) -> some View {
-        // 点画布空白处收起。这一层故意做成几乎透明的暗色：面板背后还能看清
-        // 模型当前的样子，调参数不用来回开关。
         Color.black.opacity(0.16)
             .ignoresSafeArea()
             .onTapGesture { closePalette() }
@@ -384,6 +466,7 @@ struct ModelViewerView: View {
             CanvasPalette(page: page,
                           document: document,
                           isRecording: recorder.isRecording,
+                          accent: styleAccent,
                           onAction: handlePaletteAction,
                           onClose: closePalette)
                 .padding(.horizontal, 10)
@@ -393,7 +476,6 @@ struct ModelViewerView: View {
     }
 
     private func openPalette(_ page: CanvasPalette.Page) {
-        // 再点一次同一个入口就收起，和系统菜单的手感一致。
         if palettePage == page { closePalette(); return }
         if !inspectorIsOpen { document.canvasLift = 0.30 }
         withAnimation(.easeOut(duration: 0.2)) { palettePage = page }
@@ -402,13 +484,10 @@ struct ModelViewerView: View {
     private func closePalette() {
         guard palettePage != nil else { return }
         withAnimation(.easeIn(duration: 0.16)) { palettePage = nil }
-        // 面板自己的 onAppear/onDisappear 不管抬升量，这里统一交还给画布。
         if !inspectorIsOpen { document.canvasLift = 0 }
     }
 
     private func handlePaletteAction(_ action: CanvasPalette.Action) {
-        // 先收面板再开 sheet：两个呈现叠在一起时，sheet 的毛玻璃会拍到面板，
-        // 看起来像闪了一下。
         closePalette()
         switch action {
         case .motionLibrary: showMotionLibrary = true
@@ -419,6 +498,7 @@ struct ModelViewerView: View {
         case .exportStudio: showExportStudio = true
         case .pose: showPoseImporter = true
         case .settings: showSettings = true
+        case .styleStudio: showStyleStudio = true
         case .photo:
             NotificationCenter.default.post(name: .mmdCapturePhoto,
                                             object: NSNumber(value: document.renderSettings.photoScale))
@@ -449,65 +529,61 @@ struct ModelViewerView: View {
                     document.togglePlayback()
                 } label: {
                     Image(systemName: document.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .frame(width: 32, height: 32)
-                        .background(Color(red: 0.25, green: 0.82, blue: 0.9).opacity(0.24), in: Circle())
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.86))
+                        .frame(width: 34, height: 34)
+                        .background(styleAccent, in: Circle())
                 }
-                .foregroundStyle(.white)
+                .buttonStyle(.plain)
                 .accessibilityLabel(document.isPlaying ? "暂停" : "播放")
 
                 Text(document.timeText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(StudioPalette.ink.opacity(0.82))
                     .frame(minWidth: 44, alignment: .leading)
 
                 Slider(value: Binding(get: { Double(min(document.currentFrame, document.duration)) },
                                       set: { document.seek(to: Float($0)) }),
                        in: 0...Double(max(document.duration, 0.1)))
-                    .tint(Color(red: 0.25, green: 0.82, blue: 0.9))
+                    .tint(styleAccent)
                     .frame(minWidth: 80)
 
                 Text(document.durationText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(StudioPalette.inkTertiary)
                     .frame(minWidth: 36, alignment: .trailing)
 
                 Button {
                     openPalette(.playback)
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 30, height: 30)
-                        .foregroundStyle(palettePage == .playback
-                                         ? Color(red: 0.38, green: 0.90, blue: 0.98)
-                                         : Color.white.opacity(0.85))
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .foregroundStyle(palettePage == .playback ? styleAccent : StudioPalette.ink.opacity(0.85))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("播放设置")
             } else {
-                // 没动作时不再放一个「选择动作」按钮：底栏第一格就是动作，
-                // 两个入口做同一件事只会让人犹豫点哪个。
                 HStack(spacing: 6) {
                     Image(systemName: "figure.walk")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(StudioPalette.inkTertiary)
                     Text("未加载动作 · 点下方「动作」选择")
                         .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(StudioPalette.inkTertiary)
                     Spacer(minLength: 2)
                     Text("30 FPS")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(StudioPalette.inkTertiary.opacity(0.7))
                 }
                 .padding(.horizontal, 2)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .padding(.vertical, 5)
+        .studioCapsule()
         .padding(.horizontal, 12)
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
     private func showToast(_ text: String) {
@@ -528,8 +604,6 @@ struct ModelViewerView: View {
         }
     }
 
-    /// 从库选择器载入片段后的提示：面板会在映射数
-    /// 算出来之前就关掉，所以通过 NotificationCenter 回报。
     private func handleMotionLoaded(_ note: Notification) {
         if let text = note.object as? String { showToast(text) }
     }
@@ -542,9 +616,7 @@ extension Notification.Name {
     static let mmdMotionLoaded = Notification.Name("mmdMotionLoadedNotification")
 }
 
-/// 选中场景物体的类 Blender 变换控件。真正的
-/// RGB 轴由 Metal 叠加层在世界空间绘制；
-/// 这些控件决定单指拖拽如何改变选择。
+/// 选中场景物体的类 Blender 变换控件。
 private struct CanvasTransformBar: View {
     @ObservedObject var document: MMDModelDocument
 
@@ -560,100 +632,103 @@ private struct CanvasTransformBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
-            Text(targetName).font(.system(size: 9, weight: .semibold)).lineLimit(1)
-                .frame(maxWidth: 76, alignment: .leading)
+        HStack(spacing: 4) {
+            Text(targetName)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .frame(maxWidth: 82, alignment: .leading)
             ForEach(MMDTransformMode.allCases) { mode in
                 Button {
                     document.transformMode = mode
                 } label: {
                     Image(systemName: mode.symbolName)
                         .font(.system(size: 11, weight: .bold))
-                        .frame(width: 25, height: 25)
-                        .background(document.transformMode == mode ? Color.cyan.opacity(0.30) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(document.transformMode == mode
+                                         ? Color.black.opacity(0.86)
+                                         : StudioPalette.ink.opacity(0.8))
+                        .background(document.transformMode == mode
+                                    ? StudioPalette.accent
+                                    : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(mode.rawValue)
             }
-            Divider().frame(height: 18)
+            Rectangle().fill(StudioPalette.stroke).frame(width: 1, height: 18)
             ForEach(MMDTransformAxis.allCases) { axis in
                 Button(axis.rawValue) { document.transformAxis = axis }
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(document.transformAxis == axis ? Color.cyan : Color.white.opacity(0.75))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(document.transformAxis == axis ? StudioPalette.accent : StudioPalette.ink.opacity(0.72))
+                    .frame(minWidth: 24, minHeight: 28)
                     .buttonStyle(.plain)
             }
             Button { document.sceneEditEnabled = false } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 26, height: 26)
+                    .foregroundStyle(StudioPalette.ink.opacity(0.75))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("退出变换模式")
         }
-        .foregroundStyle(.white.opacity(0.9))
+        .foregroundStyle(StudioPalette.ink.opacity(0.9))
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
+        .padding(.vertical, 4)
+        .studioCapsule()
     }
 }
 
-/// 常驻的风格胶囊。四种游戏观感直接放在画布上，
-/// 常用的渲染风格切换一次点击，不用进嵌套菜单。
-private struct StylePresetStrip: View {
+/// 常驻画风条：五个预设（含写实）一次点击切换，右端是风格工作台入口。
+private struct StylePresetBar: View {
     @Binding var selection: MMDRenderStyle
-    @Binding var renderMode: MMDRenderMode
+    let onTune: () -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(MMDRenderStyle.allCases) { style in
-                    let active = renderMode == .toon && selection == style
-                    Button {
-                        selection = style
-                        renderMode = .toon
-                    } label: {
-                        Text(style.rawValue)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(active ? .black : .white.opacity(0.82))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(active ? Color(red: 0.42, green: 0.91, blue: 0.98) : Color.black.opacity(0.40),
-                                        in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(active ? 0.0 : 0.10), lineWidth: 1))
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(MMDRenderStyle.allCases) { style in
+                        StudioChip(title: style.rawValue,
+                                   symbol: styleSymbol(style),
+                                   isActive: style == selection,
+                                   tint: StudioPalette.accent(for: style)) {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                selection = style
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
-                Button {
-                    renderMode = .realistic
-                } label: {
-                    Text("写实")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(renderMode == .realistic ? .black : .white.opacity(0.82))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(renderMode == .realistic
-                                    ? Color(red: 0.98, green: 0.78, blue: 0.42)
-                                    : Color.black.opacity(0.40), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(renderMode == .realistic ? 0.0 : 0.10), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+                .padding(.vertical, 1)
             }
+            Rectangle()
+                .fill(StudioPalette.stroke)
+                .frame(width: 1, height: 20)
+            StudioIconButton(symbol: "slider.horizontal.3",
+                             label: "打开风格工作台",
+                             tint: StudioPalette.accent(for: selection),
+                             size: 32,
+                             action: onTune)
         }
-        .frame(maxWidth: 286, alignment: .leading)
-        .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .padding(.leading, 5)
+        .padding(.trailing, 4)
+        .padding(.vertical, 3)
+        .studioGlass(radius: 19)
+    }
+
+    private func styleSymbol(_ style: MMDRenderStyle) -> String {
+        switch style {
+        case .mmd: return "circle.hexagongrid.fill"
+        case .genshin: return "sparkles"
+        case .starRail: return "star.fill"
+        case .zenless: return "bolt.fill"
+        case .realistic: return "camera.aperture"
+        }
     }
 }
 
-/// 底部主命令栏。
-///
-/// 旧版本把十二个入口塞进一条可横向滚动的窄条：不滑动根本看不到「骨架」
-/// 「刚体」，而且材质、渲染、设置混在一起，没有分组。现在固定六格、一屏
-/// 看全 —— 动作、材质、表情、灯光四个高频面板，加上物理和更多。
-///
-/// 这里只负责「打开什么」，不持有 document：命令栏以前观察着文档，画布的
-/// 性能统计每 0.5 秒发布一次，整条栏连同里面的下拉菜单被重建，菜单刚展开
-/// 就复位。
+/// 底部主命令坞：固定六格 —— 动作、材质、表情、灯光、物理、更多。
 private struct CanvasCommandBar: View {
 
     let hasMotion: Bool
@@ -668,71 +743,51 @@ private struct CanvasCommandBar: View {
     let onLights: () -> Void
     let onPage: (CanvasPalette.Page) -> Void
 
-    private var accent: Color { Color(red: 0.38, green: 0.90, blue: 0.98) }
+    private var accent: Color { StudioPalette.accent }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onMotion) {
-                cell("figure.walk", "动作", active: hasMotion)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onMaterials) {
-                cell("paintpalette", "材质", active: showMaterials)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onMorphs) {
-                cell("face.smiling", "表情", active: showMorphs)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onLights) {
-                cell("lightbulb", "灯光", active: showLights)
-            }
-            .buttonStyle(.plain)
-
-            Button { onPage(.physics) } label: {
-                cell("circle.hexagongrid", "物理",
-                     active: physicsActive || activePage == .physics)
-            }
-            .buttonStyle(.plain)
-
-            Button { onPage(.more) } label: {
-                cell("ellipsis.circle", "更多", active: activePage == .more)
-            }
-            .buttonStyle(.plain)
+        HStack(spacing: 2) {
+            cell("figure.walk", "动作", active: hasMotion, action: onMotion)
+            cell("paintpalette.fill", "材质", active: showMaterials, action: onMaterials)
+            cell("face.smiling", "表情", active: showMorphs, action: onMorphs)
+            cell("lightbulb.fill", "灯光", active: showLights, action: onLights)
+            cell("circle.hexagongrid.fill", "物理",
+                 active: physicsActive || activePage == .physics,
+                 action: { onPage(.physics) })
+            cell("ellipsis.circle.fill", "更多",
+                 active: activePage == .more,
+                 action: { onPage(.more) })
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(Color.white.opacity(0.08), lineWidth: 1))
-        .padding(.horizontal, 8)
+        .padding(4)
+        .studioGlass(radius: 18, shadow: true)
+        .padding(.horizontal, 10)
     }
 
-    private func cell(_ symbol: String, _ label: String, active: Bool = false) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-            Text(label)
-                .font(.system(size: 9, weight: .medium))
-                .lineLimit(1)
+    private func cell(_ symbol: String, _ label: String, active: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(height: 22)
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? accent : StudioPalette.ink.opacity(0.78))
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(active ? accent.opacity(0.16) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-        .foregroundStyle(active ? accent : Color.white.opacity(0.85))
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : AccessibilityTraits())
     }
 }
 
-/// 画布浮层面板：物理 / 更多 / 播放。
-///
-/// 为什么不用 `Menu`：下拉菜单由 UIKit 承载，SwiftUI 只是往里填内容。宿主
-/// 视图被每秒刷新的性能统计重建时，菜单内容也跟着重建 —— 表现就是打开后
-/// 不停闪烁、滚动位置反复回到顶部，「更多」里靠上的条目根本点不到。换成
-/// 画布内的普通浮层之后，状态只存在 `@State` 里，重建只是重绘：能滚、能停、
-/// 也不会把整块画布盖住。
+/// 画布浮层面板：物理 / 更多 / 播放。全部由 StudioDesign 控件拼装。
 private struct CanvasPalette: View {
 
     enum Page: String, Identifiable {
@@ -748,12 +803,20 @@ private struct CanvasPalette: View {
             }
         }
 
+        var symbol: String {
+            switch self {
+            case .physics: return "circle.hexagongrid.fill"
+            case .more: return "ellipsis.circle.fill"
+            case .playback: return "play.circle.fill"
+            }
+        }
+
         /// 面板高度取内容量级：物理三项、播放四组、更多十几行（超出就滚动）。
         var height: CGFloat {
             switch self {
-            case .physics: return 306
-            case .playback: return 342
-            case .more: return 420
+            case .physics: return 336
+            case .playback: return 372
+            case .more: return 430
             }
         }
     }
@@ -761,56 +824,33 @@ private struct CanvasPalette: View {
     /// 面板里除开关以外、需要由画布执行的动作。
     enum Action {
         case motionLibrary, bones, textures, scene, renderStudio, exportStudio
-        case photo, record, pose, settings, resetCamera, resetPhysics, removeMotion
+        case styleStudio, photo, record, pose, settings
+        case resetCamera, resetPhysics, removeMotion
     }
 
     let page: Page
     @ObservedObject var document: MMDModelDocument
     let isRecording: Bool
+    let accent: Color
     let onAction: (Action) -> Void
     let onClose: () -> Void
 
-    private var accent: Color { Color(red: 0.38, green: 0.90, blue: 0.98) }
-
     var body: some View {
         VStack(spacing: 0) {
-            header
+            StudioPanelHeader(title: page.title, subtitle: nil, onClose: onClose)
             Rectangle()
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 0.5)
             ScrollView {
                 VStack(spacing: 0) { content }
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
         .frame(height: page.height)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .stroke(Color.white.opacity(0.10), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .studioGlass(radius: 22, shadow: true)
         .environment(\.colorScheme, .dark)
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Text(page.title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
-            Spacer(minLength: 0)
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 26)
-                    .background(.white.opacity(0.10), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.75))
-            .accessibilityLabel("关闭面板")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
     }
 
     @ViewBuilder
@@ -827,28 +867,28 @@ private struct CanvasPalette: View {
     @ViewBuilder
     private var physicsContent: some View {
         sectionHeader("解算模式")
-        VStack(alignment: .leading, spacing: 7) {
-            Picker("解算模式", selection: $document.physicsSettings.mode) {
-                ForEach(MMDPhysicsMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
+        VStack(alignment: .leading, spacing: 8) {
+            StudioSegmented(options: MMDPhysicsMode.allCases.map { (value: $0, title: $0.title) },
+                            selection: $document.physicsSettings.mode,
+                            tint: accent)
             Text(document.physicsSettings.mode.detail)
                 .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(StudioPalette.inkTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 14)
+        .padding(.top, 8)
         .padding(.bottom, 6)
 
         sectionHeader("显示")
-        toggleRow("circle.hexagongrid", "显示刚体", isOn: $document.renderSettings.showRigidBodies)
-        hairline
-        toggleRow("circle.dotted", "显示碰撞球", isOn: $document.renderSettings.showPhysicsColliders)
+        StudioToggleRow(symbol: "circle.hexagongrid", title: "显示刚体",
+                        isOn: $document.renderSettings.showRigidBodies, tint: accent)
+        StudioDivider()
+        StudioToggleRow(symbol: "circle.dotted", title: "显示碰撞球",
+                        isOn: $document.renderSettings.showPhysicsColliders, tint: accent)
 
         sectionHeader("操作")
-        row("arrow.triangle.2.circlepath", "重置物理", detail: "把刚体与弹簧链放回初始状态") {
+        StudioRow(symbol: "arrow.triangle.2.circlepath", title: "重置物理",
+                  detail: "把刚体与弹簧链放回初始状态", tint: accent) {
             onAction(.resetPhysics)
         }
     }
@@ -857,183 +897,115 @@ private struct CanvasPalette: View {
 
     @ViewBuilder
     private var moreContent: some View {
-        sectionHeader("检查器")
-        row("slider.horizontal.3", "渲染工作台") { onAction(.renderStudio) }
-        hairline
-        row("cube.transparent", "场景与背景") { onAction(.scene) }
-        hairline
-        row("photo.on.rectangle.angled", "贴图清单") { onAction(.textures) }
-        hairline
-        row("figure.stand", "骨骼列表") { onAction(.bones) }
-
-        sectionHeader("画布")
-        row("arrow.counterclockwise", "重置视角") { onAction(.resetCamera) }
-        hairline
-        toggleRow("grid", "地面网格", isOn: $document.renderSettings.showGrid)
-        hairline
-        toggleRow("circle.dashed", "地面阴影", isOn: $document.renderSettings.showGroundShadow)
-        hairline
-        toggleRow("speedometer", "性能监控", isOn: $document.renderSettings.showPerformanceHUD)
-
-        sectionHeader("输出")
-        row("camera.fill", "保存渲染图") { onAction(.photo) }
-        hairline
-        row(isRecording ? "stop.circle" : "record.circle",
-            isRecording ? "停止录制" : "录制视频") { onAction(.record) }
-        hairline
-        row("square.and.arrow.up", "导出工作室") { onAction(.exportStudio) }
-
-        sectionHeader("其它")
-        row("figure.stand", "导入 VPD 姿势") { onAction(.pose) }
-        hairline
-        row("gearshape", "全部设置") { onAction(.settings) }
+        VStack(spacing: 0) {
+            sectionHeader("工作台")
+            StudioRow(symbol: "slider.horizontal.3", title: "风格工作台",
+                      detail: "光效、材质体系、后期与描边", tint: accent) { onAction(.styleStudio) }
+            StudioDivider()
+            StudioRow(symbol: "wand.and.stars", title: "渲染工作台",
+                      detail: "完整渲染参数", tint: accent) { onAction(.renderStudio) }
+            StudioDivider()
+            StudioRow(symbol: "cube.transparent", title: "场景与背景", tint: accent) { onAction(.scene) }
+            StudioDivider()
+            StudioRow(symbol: "photo.on.rectangle.angled", title: "贴图清单", tint: accent) { onAction(.textures) }
+            StudioDivider()
+            StudioRow(symbol: "figure.stand", title: "骨骼列表", tint: accent) { onAction(.bones) }
+        }
+        VStack(spacing: 0) {
+            sectionHeader("画布")
+            StudioRow(symbol: "arrow.counterclockwise", title: "重置视角", tint: accent) { onAction(.resetCamera) }
+            StudioDivider()
+            StudioToggleRow(symbol: "grid", title: "地面网格",
+                            isOn: $document.renderSettings.showGrid, tint: accent)
+            StudioDivider()
+            StudioToggleRow(symbol: "circle.dashed", title: "地面阴影",
+                            isOn: $document.renderSettings.showGroundShadow, tint: accent)
+            StudioDivider()
+            StudioToggleRow(symbol: "speedometer", title: "性能监控",
+                            isOn: $document.renderSettings.showPerformanceHUD, tint: accent)
+        }
+        VStack(spacing: 0) {
+            sectionHeader("输出")
+            StudioRow(symbol: "camera.fill", title: "保存渲染图", tint: accent) { onAction(.photo) }
+            StudioDivider()
+            StudioRow(symbol: isRecording ? "stop.circle.fill" : "record.circle",
+                      title: isRecording ? "停止录制" : "录制视频",
+                      tint: isRecording ? StudioPalette.danger : accent) { onAction(.record) }
+            StudioDivider()
+            StudioRow(symbol: "square.and.arrow.up", title: "导出工作室", tint: accent) { onAction(.exportStudio) }
+        }
+        VStack(spacing: 0) {
+            sectionHeader("其它")
+            StudioRow(symbol: "figure.stand", title: "导入 VPD 姿势", tint: accent) { onAction(.pose) }
+            StudioDivider()
+            StudioRow(symbol: "gearshape.fill", title: "全部设置", tint: accent) { onAction(.settings) }
+        }
     }
 
     // MARK: 播放
 
     @ViewBuilder
     private var playbackContent: some View {
-        sectionHeader("播放")
-        toggleRow("repeat", "循环播放", isOn: $document.loopPlayback)
-        hairline
-        VStack(alignment: .leading, spacing: 6) {
-            Text("播放速度")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.94))
-            Picker("播放速度", selection: Binding(
-                get: { Double(document.playbackSpeed) },
-                set: { document.playbackSpeed = Float($0) })) {
-                ForEach([0.5, 1.0, 1.5, 2.0], id: \.self) { speed in
-                    Text(String(format: "%.1fx", speed)).tag(speed)
-                }
+        VStack(spacing: 0) {
+            sectionHeader("播放")
+            StudioToggleRow(symbol: "repeat", title: "循环播放",
+                            isOn: $document.loopPlayback, tint: accent)
+            StudioDivider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("播放速度")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(StudioPalette.ink.opacity(0.88))
+                StudioSegmented(options: [(value: Float(0.5), title: "0.5x"),
+                                          (value: Float(1.0), title: "1.0x"),
+                                          (value: Float(1.5), title: "1.5x"),
+                                          (value: Float(2.0), title: "2.0x")],
+                                selection: Binding<Float>(get: { document.playbackSpeed },
+                                                          set: { document.playbackSpeed = $0 }),
+                                tint: accent)
             }
-            .pickerStyle(.segmented)
+            .padding(.vertical, 8)
+            if document.hasCameraMotion {
+                sectionHeader("相机")
+                StudioToggleRow(symbol: "video.fill", title: "使用 VMD 相机",
+                                isOn: $document.useCameraMotion, tint: accent)
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-
-        if document.hasCameraMotion {
-            sectionHeader("相机")
-            toggleRow("video", "使用 VMD 相机", isOn: $document.useCameraMotion)
+        VStack(spacing: 0) {
+            sectionHeader("动作")
+            StudioRow(symbol: "arrow.triangle.2.circlepath", title: "动作库 / 更换动作",
+                      tint: accent) { onAction(.motionLibrary) }
+            StudioDivider()
+            StudioRow(symbol: "figure.stand", title: "导入 VPD 姿势", tint: accent) { onAction(.pose) }
+            StudioDivider()
+            StudioRow(symbol: "trash", title: "移除动作", tint: StudioPalette.danger,
+                      destructive: true) { onAction(.removeMotion) }
         }
-
-        sectionHeader("动作")
-        row("arrow.triangle.2.circlepath", "动作库 / 更换动作") { onAction(.motionLibrary) }
-        hairline
-        row("figure.stand", "导入 VPD 姿势") { onAction(.pose) }
-        hairline
-        row("trash", "移除动作", tint: .red) { onAction(.removeMotion) }
     }
 
-    // MARK: 行样式
+    // MARK: 行工具
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.42))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.top, 11)
-            .padding(.bottom, 3)
-    }
-
-    private var hairline: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.06))
-            .frame(height: 0.5)
-            .padding(.leading, 50)
-    }
-
-    private func row(_ symbol: String, _ title: String, detail: String? = nil,
-                     tint: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(width: 24)
-                    .foregroundStyle(tint ?? accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.94))
-                    if let detail {
-                        Text(detail)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: detail == nil ? 42 : 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func toggleRow(_ symbol: String, _ title: String,
-                           isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 11) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 24)
-                .foregroundStyle(isOn.wrappedValue ? accent : .white.opacity(0.55))
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.94))
-            Spacer(minLength: 4)
-            switchIndicator(isOn.wrappedValue)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 42)
-        // 整行可点。开关不交给 Toggle 控件：它自己的手势会和整行的手势打架，
-        // 点一下被判定两次，等于没点。
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(.easeOut(duration: 0.16)) { isOn.wrappedValue.toggle() }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn.wrappedValue ? .isButton : AccessibilityTraits())
-        .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : AccessibilityTraits())
-    }
-
-    private func switchIndicator(_ on: Bool) -> some View {
-        Capsule()
-            .fill(on ? accent : Color.white.opacity(0.18))
-            .frame(width: 42, height: 25)
-            .overlay(alignment: on ? .trailing : .leading) {
-                Circle()
-                    .fill(.white)
-                    .frame(width: 19, height: 19)
-                    .padding(.horizontal, 3)
-            }
+        StudioSectionHeader(title: title)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
     }
 }
 
 /// 所有画布检查器（材质 / 表情 / 灯光 / 设置…）共用的外壳。
 ///
-/// 1. 统一半高、圆角、毛玻璃，以前七处各写一遍，改一个间距要改七次；
-/// 2. 面板出现时抬高 `canvasLift`，渲染器把画面上移并轻微缩小，模型不会
-///    被面板压住，调参数时能直接看到结果。
+/// 1. 统一半高、圆角、毛玻璃；
+/// 2. 面板出现时抬高 `canvasLift`，渲染器把画面上移并轻微缩小；
+/// 3. 只有顶部横条能改高度，内容区拖动只滚列表。
 private struct InspectorPanel<Content: View>: View {
 
     @ObservedObject var document: MMDModelDocument
     @ViewBuilder var content: () -> Content
 
-    /// 每次打开都回到小窗。面板实体随 sheet 重建，这个状态也跟着重置，
-    /// 所以上一次拖到全高不会留到下一次。
     @State private var detent: PresentationDetent = .fraction(0.46)
 
     var body: some View {
         content()
-            // 两档高度，默认小窗；只有顶部横条能改高度。
-            //
-            // `presentationContentInteraction(.scrolls)` 是关键：默认的 .automatic
-            // 会把「在内容上往上拖」解释成「把面板拉大」，于是滑一下材质列表，
-            // 面板就自己涨到全屏、盖住模型。改成 .scrolls 之后，内容区域的拖动
-            // 只滚列表，高度只认横条那一下。
+            .preferredColorScheme(.dark)
             .presentationDetents([.fraction(0.46), .large], selection: $detent)
             .presentationContentInteraction(.scrolls)
             .presentationBackground(.ultraThinMaterial)

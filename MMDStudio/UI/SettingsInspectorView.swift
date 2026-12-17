@@ -13,6 +13,7 @@ struct SettingsInspectorView: View {
     @ObservedObject var document: MMDModelDocument
     @Environment(\.dismiss) private var dismiss
     @State private var showLog = false
+    @State private var showStyleStudio = false
     @State private var tab: Pane = .look
 
     /// 设置以前是一整条要滚动很久的列表，越往下越难找。现在按调试时
@@ -47,15 +48,22 @@ struct SettingsInspectorView: View {
                                     Text(style.rawValue).tag(style)
                                 }
                             }
-                            .onChange(of: document.renderSettings.style) { _, _ in
-                                document.renderSettings.renderMode = .toon
+                            .onChange(of: document.renderSettings.style) { _, style in
+                                // 切换画风时写入整套预设（含写实模式），
+                                // 不能再额外改成卡通，否则「写实」会走错分支。
+                                document.renderSettings.applyStyleDefaults(style)
                             }
                             Text(document.renderSettings.style.accent)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            Button {
+                                showStyleStudio = true
+                            } label: {
+                                Label("打开风格工作台", systemImage: "slider.horizontal.3")
+                            }
                             Text(document.renderSettings.renderMode == .wireframe
                                  ? "线框模式会关闭描边和贴图着色，仅显示三角网格。"
-                                 : "卡通预设使用量化色阶和风格化描边；写实光照使用连续明暗、补光与镜面反射。")
+                                 : "五套画风各自带光效、材质规则、后期与描边：原神暖影通透、星穹冷调锐利、绝区零硬边波普、写实走 GGX 与 ACES。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -385,18 +393,18 @@ struct SettingsInspectorView: View {
             .sheet(isPresented: $showLog) {
                 LogViewer()
             }
+            .sheet(isPresented: $showStyleStudio) {
+                StyleStudioView(document: document)
+            }
         }
     }
 
     private var sectionPicker: some View {
-        Picker("设置分区", selection: $tab) {
-            ForEach(Pane.allCases) { pane in
-                Text(pane.rawValue).tag(pane)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        StudioSegmented(options: Pane.allCases.map { (value: $0, title: $0.rawValue) },
+                        selection: $tab,
+                        tint: StudioPalette.accent(for: document.renderSettings.style))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
     }
 
     private var lightBinding: Binding<Double> {
@@ -762,7 +770,14 @@ struct RenderStudioView: View {
                     }
                     .onChange(of: document.renderSettings.style) { _, style in
                         document.renderSettings.applyStyleDefaults(style)
-                        document.renderSettings.renderMode = .toon
+                    }
+                    Text(document.renderSettings.style.accent)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        StyleStudioInlineView(document: document)
+                    } label: {
+                        Label("风格工作台：光效 / 材质体系 / 后期 / 描边", systemImage: "slider.horizontal.3")
                     }
                     Picker("模式", selection: $document.renderSettings.renderMode) {
                         Text("卡通").tag(MMDRenderMode.toon)
@@ -1106,6 +1121,9 @@ struct SceneEditorView: View {
                 }
 
                 Section("场景背景") {
+                    Toggle("背景跟随画风", isOn: $document.renderSettings.tuning.followStyleBackdrop)
+                    Text("开启时使用当前画风的摄影棚天光；关闭后使用下方的自定义背景色。")
+                        .font(.caption2).foregroundStyle(.secondary)
                     if let path = document.renderSettings.backgroundImagePath,
                        FileManager.default.fileExists(atPath: path) {
                         LabeledContent("当前背景", value: (path as NSString).lastPathComponent)
@@ -1248,5 +1266,122 @@ struct SceneEditorView: View {
                 }
             }
         }
+    }
+}
+
+
+/// 渲染工作台里内嵌的风格页面。外层已经是 NavigationStack，
+/// 直接复用 `StyleStudioView` 的控件会带出第二套 sheet 修饰，
+/// 所以这里用同样的分组做一个可滚动的内页。
+struct StyleStudioInlineView: View {
+
+    @ObservedObject var document: MMDModelDocument
+
+    private var style: MMDRenderStyle { document.renderSettings.style }
+    private var profile: MMDStyleProfile { style.profile }
+    private var accent: Color { StudioPalette.accent(for: style) }
+
+    var body: some View {
+        Form {
+            Section("画风") {
+                Picker("预设", selection: $document.renderSettings.style) {
+                    ForEach(MMDRenderStyle.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .onChange(of: document.renderSettings.style) { _, option in
+                    document.renderSettings.applyStyleDefaults(option)
+                }
+                Text(profile.tagline)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(profile.features.joined(separator: " · "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Section("光效") {
+                slider("主光强度", keyPath: \.lightIntensity, range: 0.3...1.8)
+                slider("轮廓光强度", keyPath: \.toonRim, range: 0...0.9)
+                slider("轮廓光指数", keyPath: \.tuning.rimPower, range: 1.0...4.5)
+                slider("高光阈值", keyPath: \.tuning.specularThreshold, range: 0.10...0.90)
+                slider("高光指数倍率", keyPath: \.tuning.specularPowerScale, range: 0.4...3.0)
+                slider("头发双段高光", keyPath: \.tuning.hairHighlight, range: 0...1)
+                slider("次表面透光", keyPath: \.skinScatter, range: 0...1)
+            }
+            Section("材质体系") {
+                ForEach(MMDMaterialClass.allCases) { materialClass in
+                    let rule = profile.rule(for: materialClass)
+                    HStack {
+                        Image(systemName: materialClass.symbolName)
+                            .foregroundStyle(accent)
+                            .frame(width: 22)
+                        Text(materialClass.title)
+                        Spacer()
+                        Text(ruleSummary(rule))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                slider("阴影提亮", keyPath: \.toonShadowLift, range: 0...1)
+                slider("交界柔和度", keyPath: \.toonSoftness, range: 0...0.45)
+            }
+            Section("后期") {
+                Picker("色调映射", selection: Binding(
+                    get: { Int(document.renderSettings.tuning.toneCurve) },
+                    set: { document.renderSettings.tuning.toneCurve = Float($0) })) {
+                    Text("线性").tag(0)
+                    Text("柔和").tag(1)
+                    Text("电影").tag(2)
+                    Text("高反差").tag(3)
+                }
+                slider("曝光", keyPath: \.exposure, range: 0.6...1.6)
+                slider("对比度", keyPath: \.contrast, range: 0.70...1.50)
+                slider("饱和度", keyPath: \.saturation, range: 0.5...1.8)
+                slider("泛光", keyPath: \.bloom, range: 0...1.0)
+                slider("泛光阈值", keyPath: \.tuning.bloomThreshold, range: 0.40...1.0)
+                slider("高光染色", keyPath: \.tuning.highlightTint, range: 0...0.4)
+                slider("暗角", keyPath: \.vignette, range: 0...0.8)
+            }
+            Section("描边与背景") {
+                slider("描边宽度", keyPath: \.outlineWidth, range: 0.4...6.0)
+                slider("描边贴图染色", keyPath: \.tuning.outlineColorStrength, range: 0...1)
+                slider("描边不透明度", keyPath: \.tuning.outlineOpacity, range: 0.2...1)
+                Toggle("背景跟随画风", isOn: $document.renderSettings.tuning.followStyleBackdrop)
+            }
+            Section {
+                Button("恢复「\(style.rawValue)」预设") {
+                    document.renderSettings.applyStyleDefaults(style)
+                }
+            }
+        }
+        .navigationTitle("风格工作台")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func slider(_ title: String,
+                        keyPath: WritableKeyPath<MMDRenderSettings, Float>,
+                        range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title)
+            Slider(value: Binding(
+                get: { Double(document.renderSettings[keyPath: keyPath]) },
+                set: { document.renderSettings[keyPath: keyPath] = Float($0) }), in: range)
+            Text(String(format: "%.2f", document.renderSettings[keyPath: keyPath]))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 42, alignment: .trailing)
+        }
+    }
+
+    private func ruleSummary(_ rule: MMDMaterialClassRule) -> String {
+        var parts: [String] = []
+        let steps = rule.rampSteps > 0 ? Int(rule.rampSteps) : Int(style.toonSteps)
+        parts.append(style == .realistic ? "连续" : "\(steps)阶")
+        if rule.specularGain != 1 { parts.append(String(format: "高光×%.1f", rule.specularGain)) }
+        if rule.rimGain != 1 { parts.append(String(format: "轮廓×%.1f", rule.rimGain)) }
+        if rule.metalness > 0 { parts.append("金属") }
+        if rule.subsurface > 0 { parts.append("透光") }
+        if rule.emission > 0 { parts.append("发光") }
+        return parts.joined(separator: " ")
     }
 }

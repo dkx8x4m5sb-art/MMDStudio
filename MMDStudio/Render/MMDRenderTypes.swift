@@ -39,6 +39,19 @@ struct MMDSceneUniforms {
     var renderParams: SIMD4<Float> = SIMD4<Float>(2.6, 0.55, 0.35, 0.35)
     var lights: (MMDLightUniform, MMDLightUniform, MMDLightUniform, MMDLightUniform,
                  MMDLightUniform, MMDLightUniform, MMDLightUniform, MMDLightUniform) = MMDLightUniform.defaultTuple
+
+    // MARK: 风格化光效（与 Shaders.metal 的 SceneUniforms 顺序一致）
+
+    /// x 轮廓光指数，y 高光阈值，z 高光指数倍率，w 头发高光强度
+    var styleLight: SIMD4<Float> = SIMD4<Float>(2.4, 0.40, 1.0, 0.10)
+    /// rgb 主轮廓光色，a 受光侧遮罩（0 只亮受光侧，1 两侧都有）
+    var styleRimColor: SIMD4<Float> = SIMD4<Float>(1.0, 0.96, 0.92, 0.65)
+    /// rgb 副轮廓光色，a 阴影饱和度保留量
+    var styleSecondRim: SIMD4<Float> = SIMD4<Float>(0.65, 0.72, 0.85, 0.10)
+    /// x 泛光阈值，y 色调映射（0 线性 1 柔和 2 ACES 3 高反差），z 高光染色，w 自发光增益
+    var stylePost: SIMD4<Float> = SIMD4<Float>(0.68, 0, 0, 0)
+    /// x 描边宽度倍率，y 描边随贴图染色，z 描边不透明度，w 保留
+    var styleOutline: SIMD4<Float> = SIMD4<Float>(1, 0, 1, 0)
 }
 
 /// GPU 侧布局。与 `Shaders.metal` 里的 `Light` 保持一致。
@@ -89,6 +102,14 @@ struct MMDMaterialUniforms {
     /// x: 高光强度倍率，y: 金属度，z: 皮肤标记（1 = 皮肤），
     /// w: 描边宽度倍率。
     var toonControl: SIMD4<Float> = SIMD4<Float>(1, 0, 0, 1)
+    /// 风格化材质规则 A：x 阶数，y 交界柔和度，z 阴影提亮，w 阴影染色强度
+    var styleRamp: SIMD4<Float> = SIMD4<Float>(2, 0.2, 0.68, 0.6)
+    /// 规则 B：rgb 阴影色，a 阶梯高光增益
+    var styleShadow: SIMD4<Float> = SIMD4<Float>(0.60, 0.57, 0.66, 0.55)
+    /// 规则 C：x 高光指数缩放，y 轮廓光增益，z 轮廓光指数缩放，w 次表面透光
+    var styleSpecularRim: SIMD4<Float> = SIMD4<Float>(1, 0.18, 1, 0)
+    /// 规则 D：x 附加金属度，y 描边倍率，z 自发光，w 材质类别（MMDMaterialClass）
+    var styleMaterial: SIMD4<Float> = SIMD4<Float>(0, 1, 0, 0)
     var edgeSize: Float = 1
     var alphaTest: Float = 0.03
     var sphereMode: Int32 = 0
@@ -151,6 +172,7 @@ enum MMDRenderStyle: String, CaseIterable, Identifiable {
     case genshin = "原神"
     case starRail = "星穹铁道"
     case zenless = "绝区零"
+    case realistic = "写实"
 
     var id: String { rawValue }
 
@@ -160,62 +182,33 @@ enum MMDRenderStyle: String, CaseIterable, Identifiable {
         case .genshin: return 1
         case .starRail: return 2
         case .zenless: return 3
+        case .realistic: return 4
         }
     }
 
+    /// 赛璐璐色阶级数。写实走连续光照，这里给一个中性值占位。
     var toonSteps: Float {
         switch self {
         case .mmd: return 2
         case .genshin: return 3
         case .starRail: return 4
         case .zenless: return 2
+        case .realistic: return 3
         }
     }
 
     var accent: String {
-        switch self {
-        case .mmd: return "中性双色阶，克制的明暗过渡"
-        case .genshin: return "暖色阴影、柔和高光、清晰但不过重的描边"
-        case .starRail: return "冷色暗部、冷色轮廓光、较高对比"
-        case .zenless: return "硬边双色阶、强饱和、较重描边"
-        }
+        profile.tagline + "：" + profile.features.joined(separator: "、")
     }
 
-    /// 用户切换预设时的风格默认值。它们只是起点；
-    /// 之后渲染编辑器可以覆盖每一项。
-    var defaultToonSoftness: Float {
+    /// 底部风格条上的一行短说明。
+    var shortTag: String {
         switch self {
-        case .mmd: return 0.20
-        case .genshin: return 0.28
-        case .starRail: return 0.14
-        case .zenless: return 0.04
-        }
-    }
-
-    var defaultShadowLift: Float {
-        switch self {
-        case .mmd: return 0.66
-        case .genshin: return 0.72
-        case .starRail: return 0.58
-        case .zenless: return 0.46
-        }
-    }
-
-    var defaultRimStrength: Float {
-        switch self {
-        case .mmd: return 0.18
-        case .genshin: return 0.28
-        case .starRail: return 0.38
-        case .zenless: return 0.20
-        }
-    }
-
-    var defaultShadowTint: SIMD4<Float> {
-        switch self {
-        case .mmd: return SIMD4<Float>(0.60, 0.57, 0.66, 0.60)
-        case .genshin: return SIMD4<Float>(0.62, 0.48, 0.50, 0.64)
-        case .starRail: return SIMD4<Float>(0.40, 0.49, 0.66, 0.72)
-        case .zenless: return SIMD4<Float>(0.30, 0.26, 0.33, 0.82)
+        case .mmd: return "原版基准"
+        case .genshin: return "暖影通透"
+        case .starRail: return "冷调锐利"
+        case .zenless: return "硬边波普"
+        case .realistic: return "柔光电影"
         }
     }
 }
@@ -518,6 +511,8 @@ struct MMDRenderSettings {
     var toonEnabled: Bool = true
     var renderMode: MMDRenderMode = .toon
     var style: MMDRenderStyle = .mmd
+    /// 画风特有调校（轮廓光指数、高光阈值、色调映射、描边染色等）。
+    var tuning: MMDStyleTuning = MMDRenderStyle.mmd.profile.tuning
     var qualityMode: MMDQualityMode = .auto
     var showPerformanceHUD: Bool = true
     /// 多数导出里，PMX/MMD 的 UV 与 Metal 的纹理原点
@@ -525,14 +520,11 @@ struct MMDRenderSettings {
     /// 可以用开关关掉。
     var uvFlipV: Bool = true
 
+    /// 切换画风：把该画风的光照、材质、后期、描边与背景默认值
+    /// 一次性写进设置。实现放在 `MMDArtStyle.swift` 的档案目录里，
+    /// 这里只保留入口。
     mutating func applyStyleDefaults(_ style: MMDRenderStyle) {
-        self.style = style
-        toonSoftness = style.defaultToonSoftness
-        toonShadowLift = style.defaultShadowLift
-        toonRim = style.defaultRimStrength
-        toonShadowTint = style.defaultShadowTint
-        contrast = style == .starRail ? 1.10 : (style == .zenless ? 1.16 : 1.0)
-        saturation = style == .genshin ? 1.12 : (style == .zenless ? 1.22 : 1.0)
+        style.applyDefaults(to: &self)
     }
 }
 
@@ -548,6 +540,16 @@ struct MMDMaterialSettings: Identifiable {
     var sphereMode: UInt8
     var useTexture: Bool
     var useToon: Bool
+    /// 材质类别覆盖。0 表示自动按名字识别，1–8 对应 `MMDMaterialClass` 的 rawValue + 1。
+    var materialClassRaw: Int = 0
+    /// 自发光强度，参与泛光。
+    var emission: Float = 0
+    /// 轮廓光倍率。
+    var rimScale: Float = 1
+    /// 高光倍率。
+    var specularScale: Float = 1
+    /// 附加金属度（只增不减）。
+    var metalness: Float = 0
 
     init(material: PMXMaterial, index: Int) {
         id = index
@@ -561,5 +563,13 @@ struct MMDMaterialSettings: Identifiable {
         sphereMode = material.sphereMode
         useTexture = material.textureIndex >= 0
         useToon = true
+    }
+
+    /// 实际生效的材质类别。
+    var materialClass: MMDMaterialClass {
+        if materialClassRaw > 0, let override = MMDMaterialClass(rawValue: materialClassRaw - 1) {
+            return override
+        }
+        return .general
     }
 }

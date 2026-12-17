@@ -28,6 +28,9 @@
 		AA000000000000000000002A /* MMDRenderTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000029 /* MMDRenderTypes.swift */; };
 		AA000000000000000000002C /* MMDRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002B /* MMDRenderer.swift */; };
 		AA000000000000000000002E /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002D /* Shaders.metal */; };
+		AA00000000000000000000D3 /* MMDArtStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D4 /* MMDArtStyle.swift */; };
+		AA00000000000000000000D5 /* StudioDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D6 /* StudioDesign.swift */; };
+		AA00000000000000000000D7 /* StyleStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000D8 /* StyleStudioView.swift */; };
 		AA0000000000000000000030 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002F /* LibraryView.swift */; };
 		AA0000000000000000000032 /* ModelViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000031 /* ModelViewerView.swift */; };
 		AA0000000000000000000034 /* MMDMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000033 /* MMDMetalView.swift */; };
@@ -72,6 +75,9 @@
 		AA0000000000000000000029 /* MMDRenderTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDRenderTypes.swift; sourceTree = "<group>"; };
 		AA000000000000000000002B /* MMDRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDRenderer.swift; sourceTree = "<group>"; };
 		AA000000000000000000002D /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
+		AA00000000000000000000D4 /* MMDArtStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDArtStyle.swift; sourceTree = "<group>"; };
+		AA00000000000000000000D6 /* StudioDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDesign.swift; sourceTree = "<group>"; };
+		AA00000000000000000000D8 /* StyleStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StyleStudioView.swift; sourceTree = "<group>"; };
 		AA000000000000000000002F /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000031 /* ModelViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelViewerView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000033 /* MMDMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDMetalView.swift; sourceTree = "<group>"; };
@@ -170,6 +176,7 @@
 				AA0000000000000000000029 /* MMDRenderTypes.swift */,
 				AA000000000000000000002B /* MMDRenderer.swift */,
 				AA000000000000000000002D /* Shaders.metal */,
+				AA00000000000000000000D4 /* MMDArtStyle.swift */,
 			);
 			path = Render;
 			sourceTree = "<group>";
@@ -189,6 +196,8 @@
 				AA000000000000000000006D /* ExportStudioView.swift */,
 				AA00000000000000000000C3 /* StorageManagerView.swift */,
 				AA00000000000000000000C7 /* MotionLibraryView.swift */,
+				AA00000000000000000000D6 /* StudioDesign.swift */,
+				AA00000000000000000000D8 /* StyleStudioView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -283,6 +292,9 @@
 				AA000000000000000000002A /* MMDRenderTypes.swift in Sources */,
 				AA000000000000000000002C /* MMDRenderer.swift in Sources */,
 				AA000000000000000000002E /* Shaders.metal in Sources */,
+				AA00000000000000000000D3 /* MMDArtStyle.swift in Sources */,
+				AA00000000000000000000D5 /* StudioDesign.swift in Sources */,
+				AA00000000000000000000D7 /* StyleStudioView.swift in Sources */,
 				AA0000000000000000000030 /* LibraryView.swift in Sources */,
 				AA0000000000000000000032 /* ModelViewerView.swift in Sources */,
 				AA0000000000000000000034 /* MMDMetalView.swift in Sources */,
@@ -424,7 +436,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 32;
+				CURRENT_PROJECT_VERSION = 33;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MMDStudio/Info.plist;
@@ -433,7 +445,7 @@
 				    "$(inherited)",
 				    "@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.12;
+				MARKETING_VERSION = 2.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mmdstudio.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -452,7 +464,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 32;
+				CURRENT_PROJECT_VERSION = 33;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MMDStudio/Info.plist;
@@ -461,7 +473,7 @@
 				    "$(inherited)",
 				    "@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.12;
+				MARKETING_VERSION = 2.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mmdstudio.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
