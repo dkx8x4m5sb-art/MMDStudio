@@ -32,9 +32,11 @@ fi
 ls -lh "$ASSETS"
 
 # 选择一台可用的 iPhone 模拟器。
-DEVICE="${DEVICE:-$(xcrun simctl list devices available -j | python3 - <<'PY'
+if [ -z "${DEVICE:-}" ]; then
+  xcrun simctl list devices available -j > "$OUT/devices.json"
+  DEVICE="$(python3 - "$OUT/devices.json" <<'PY'
 import json, sys
-data = json.load(sys.stdin)["devices"]
+data = json.load(open(sys.argv[1]))["devices"]
 picked = None
 for runtime, devices in sorted(data.items()):
     for device in devices:
@@ -49,7 +51,8 @@ for runtime, devices in sorted(data.items()):
 if picked:
     print(picked)
 PY
-)}"
+)"
+fi
 if [ -z "${DEVICE:-}" ]; then
   echo "错误：没有可用的模拟器设备" >&2
   xcrun simctl list devices >&2
