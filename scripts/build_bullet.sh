@@ -9,9 +9,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/ThirdParty/bullet/src"
 OUT="${OUT_DIR:-$ROOT/build/bullet}"
-SDK="${SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+SIMULATOR="${SIMULATOR:-0}"
+if [ "$SIMULATOR" = "1" ]; then
+  SDK="${SDK:-$(xcrun --sdk iphonesimulator --show-sdk-path)}"
+else
+  SDK="${SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+fi
 MIN_IOS="${MIN_IOS:-17.0}"
 ARCH="${ARCH:-arm64}"
+SDK_NAME="iphoneos"
+TARGET_TRIPLE="${ARCH}-apple-ios${MIN_IOS}"
+if [ "$SIMULATOR" = "1" ]; then
+  SDK_NAME="iphonesimulator"
+  TARGET_TRIPLE="${ARCH}-apple-ios${MIN_IOS}-simulator"
+fi
 
 if [ ! -d "$SRC/BulletDynamics" ]; then
   echo "错误：找不到 $SRC，ThirdParty/bullet 不完整。" >&2
@@ -28,7 +39,7 @@ CXXFLAGS=(
   -fvisibility-inlines-hidden
   -DNDEBUG
   -isysroot "$SDK"
-  -target "${ARCH}-apple-ios${MIN_IOS}"
+  -target "$TARGET_TRIPLE"
   -I"$SRC"
   -Wno-deprecated-declarations
   -Wno-unused-variable
@@ -38,7 +49,7 @@ CXXFLAGS=(
 # 但换来的是三次编译而不是一百五十次。
 for unit in btLinearMathAll btBulletCollisionAll btBulletDynamicsAll; do
   echo "编译 $unit.cpp ..."
-  xcrun --sdk iphoneos clang++ "${CXXFLAGS[@]}" \
+  xcrun --sdk "$SDK_NAME" clang++ "${CXXFLAGS[@]}" \
     -c "$SRC/$unit.cpp" -o "$OUT/obj/$unit.o"
 done
 

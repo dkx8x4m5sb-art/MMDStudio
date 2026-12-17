@@ -29,9 +29,18 @@ struct ContentView: View {
     @EnvironmentObject private var store: MMDStore
 
     var body: some View {
-        NavigationStack {
-            LibraryView()
+        Group {
+            #if DEBUG
+            if let request = MMDSmokeRequest.current {
+                MMDSmokeHostView(request: request)
+            } else {
+                libraryRoot
+            }
+            #else
+            libraryRoot
+            #endif
         }
+        .preferredColorScheme(.dark)
         .onOpenURL { url in
             MMDLog.shared.info("Open URL: \(url.lastPathComponent)")
             let accessed = url.startAccessingSecurityScopedResource()
@@ -41,6 +50,12 @@ struct ContentView: View {
             } catch {
                 store.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private var libraryRoot: some View {
+        NavigationStack {
+            LibraryView()
         }
     }
 }

@@ -91,3 +91,44 @@ jobs:
           name: xcodebuild-log
           path: build/xcodebuild.log
           if-no-files-found: ignore
+
+  simulator-smoke:
+    # 模拟器冒烟测试：与 IPA 构建相同的 Xcode 镜像，构建 Debug 模拟器包，
+    # 用公开样例模型与动作打开画布、切换五套画风并截图。
+    runs-on: xcode-27
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain & simulators
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | head -30
+
+      - name: Build Bullet (simulator)
+        run: |
+          chmod +x scripts/build_bullet.sh scripts/sim_smoke.sh
+          SIMULATOR=1 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"             OUT_DIR="$PWD/build/bullet" ./scripts/build_bullet.sh
+
+      - name: Build app (simulator)
+        run: |
+          set -o pipefail
+          xcodebuild             -project MMDStudio.xcodeproj             -scheme MMDStudio             -configuration Debug             -sdk iphonesimulator             -destination 'generic/platform=iOS Simulator'             -derivedDataPath build/sim             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             build 2>&1 | tee build/sim-build.log | tail -80
+
+      - name: Run simulator smoke test
+        run: |
+          set -o pipefail
+          ./scripts/sim_smoke.sh 2>&1 | tee build/sim-smoke.log
+
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMDStudio-simulator-smoke
+          path: |
+            build/sim-smoke/shots/**
+            build/sim-smoke.log
+            build/sim-build.log
+          if-no-files-found: warn

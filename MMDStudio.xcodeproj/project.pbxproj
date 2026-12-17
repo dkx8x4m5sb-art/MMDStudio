@@ -15,6 +15,7 @@
 		AA0000000000000000000044 /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000043 /* ZipArchive.swift */; };
 		AA0000000000000000000046 /* DocumentPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000045 /* DocumentPicker.swift */; };
 		AA0000000000000000000016 /* MMDStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* MMDStudioApp.swift */; };
+		AA00000000000000000000D9 /* MMDSmokeHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000DA /* MMDSmokeHarness.swift */; };
 		AA0000000000000000000018 /* MMDModelDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000017 /* MMDModelDocument.swift */; };
 		AA000000000000000000001A /* MMDStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* MMDStore.swift */; };
 		AA000000000000000000001C /* MMDMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001B /* MMDMath.swift */; };
@@ -62,6 +63,7 @@
 		AA0000000000000000000045 /* DocumentPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPicker.swift; sourceTree = "<group>"; };
 		AA0000000000000000000009 /* MMDStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MMDStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000015 /* MMDStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDStudioApp.swift; sourceTree = "<group>"; };
+		AA00000000000000000000DA /* MMDSmokeHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDSmokeHarness.swift; sourceTree = "<group>"; };
 		AA0000000000000000000017 /* MMDModelDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDModelDocument.swift; sourceTree = "<group>"; };
 		AA0000000000000000000019 /* MMDStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDStore.swift; sourceTree = "<group>"; };
 		AA000000000000000000001B /* MMDMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MMDMath.swift; sourceTree = "<group>"; };
@@ -137,6 +139,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000015 /* MMDStudioApp.swift */,
+				AA00000000000000000000DA /* MMDSmokeHarness.swift */,
 				AA0000000000000000000017 /* MMDModelDocument.swift */,
 				AA0000000000000000000019 /* MMDStore.swift */,
 				AA00000000000000000000C1 /* MMDStorage.swift */,
@@ -279,6 +282,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000016 /* MMDStudioApp.swift in Sources */,
+				AA00000000000000000000D9 /* MMDSmokeHarness.swift in Sources */,
 				AA0000000000000000000018 /* MMDModelDocument.swift in Sources */,
 				AA000000000000000000001A /* MMDStore.swift in Sources */,
 				AA000000000000000000001C /* MMDMath.swift in Sources */,
