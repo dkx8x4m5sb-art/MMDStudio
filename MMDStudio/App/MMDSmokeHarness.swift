@@ -140,7 +140,15 @@ struct MMDSmokeHostView: View {
             let nanoseconds = UInt64(max(1.0, request.holdSeconds) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
 
-            let stats = document.renderStats
+            // 模拟器首次启动时编译管线偶尔会卡住主线程，统计先读到 0；
+            // 再多等几个采样，拿到真正稳定的帧率。
+            var stats = document.renderStats
+            var retries = 0
+            while stats.fps <= 0.1 && retries < 8 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                stats = document.renderStats
+                retries += 1
+            }
             record("stats fps=\(String(format: "%.1f", stats.fps)) ms=\(String(format: "%.1f", stats.frameMilliseconds)) cpu=\(String(format: "%.1f", stats.cpuMilliseconds)) gpu=\(String(format: "%.1f", stats.gpuMilliseconds)) triangles=\(stats.triangles) draws=\(stats.drawCalls) missingTextures=\(stats.missingTextures) resolution=\(stats.resolution)")
             record("state frame=\(String(format: "%.1f", document.currentFrame)) duration=\(String(format: "%.1f", document.duration)) playing=\(document.isPlaying) hasMotion=\(document.hasMotion) visibleMaterials=\(document.materialSettings.filter(\.visible).count)/\(document.materialSettings.count)")
             let bounds = document.model.bounds

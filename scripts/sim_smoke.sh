@@ -80,9 +80,14 @@ for STYLE in 0 1 2 3 4; do
     -MMDSmokeStyle "$STYLE" \
     -MMDSmokeFrame 45 \
     -MMDSmokeHold 8
-  sleep 14
+  # 等 App 写完报告（模拟器冷启动偶尔要十几秒），再截图。
+  for _ in $(seq 1 30); do
+    [ -f "$CONTAINER/Documents/smoke-report.txt" ] && break
+    sleep 2
+  done
+  sleep 3
   xcrun simctl io "$DEVICE" screenshot "$SHOTS/style_$STYLE.png" 2>&1 || true
-  sleep 4
+  sleep 3
   # 再截一张：区分渲染瑕疵是持续存在还是偶发的一帧。
   xcrun simctl io "$DEVICE" screenshot "$SHOTS/style_${STYLE}_b.png" 2>&1 || true
   if [ -f "$CONTAINER/Documents/smoke-report.txt" ]; then
